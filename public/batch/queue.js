@@ -17,22 +17,53 @@ function write(stores, apply) {
     apply(tx);
   });
 }
-let batch, busy = false;
+let batch, busy = false, paused = false, stopRequested = false;
 const downloads = new Map();
 const expanded = new Set();
+const selectedIndices = new Set();
 const describe = m => $('message').textContent = m;
+
+async function updateStorageInfo() {
+  const el = $('storage-info');
+  if (!el || !batch?.items?.length) return;
+  let totalBytes = 0, count = 0;
+  for (let i = 0; i < batch.items.length; i++) {
+    if (batch.items[i].status === 'done') {
+      const b = await read('videos', i).catch(() => null);
+      if (b?.size) { totalBytes += b.size; count++; }
+    }
+  }
+  const mb = (totalBytes / (1024 * 1024)).toFixed(1);
+  el.textContent = `Aset MP4 di IndexedDB: ${count} video (${mb} MB / batas gratis Supabase Storage 1.024 MB).`;
+}
+
 function display() {
   const displayedBatchId = batch?.id;
   const rows = batch?.items || [];
   const done = rows.filter(x => x.status === 'done').length, failed = rows.filter(x => x.status === 'failed').length;
+  const pendingUpload = rows.filter(x => x.status === 'done' && x.zara?.state !== 'verified').length;
   $('start').disabled = busy || !rows.length || done === rows.length;
   $('excel').disabled = busy;
-  $('start').textContent = busy ? 'Sedang memproses…' : failed ? 'Proses ulang produk yang belum selesai' : 'Proses semua produk';
-  describe(batch ? batch.name + ' · ' + done + '/' + rows.length + ' selesai · ' + failed + ' gagal' : 'Pilih file Excel untuk memulai.');
+  if ($('zara-send-all')) $('zara-send-all').disabled = busy || !pendingUpload;
+  if ($('zara-send-selected')) $('zara-send-selected').disabled = busy || !selectedIndices.size;
+  if ($('zara-retry-failed')) $('zara-retry-failed').disabled = busy || (!failed && !rows.some(x => x.zara?.state === 'retry' || x.zara?.state === 'review'));
+  if ($('auto-pause')) $('auto-pause').disabled = !busy || paused;
+  if ($('auto-resume')) $('auto-resume').disabled = !busy || !paused;
+  if ($('auto-stop')) $('auto-stop').disabled = !busy;
+  $('start').textContent = busy ? (paused ? 'Automation Dijeda…' : 'Sedang memproses…') : failed ? 'Proses ulang produk yang belum selesai' : 'Start Automation (Render & Upload)';
+  describe(batch ? batch.name + ' · ' + done + '/' + rows.length + ' video selesai · ' + pendingUpload + ' siap upload · ' + failed + ' gagal' : 'Pilih file Excel untuk memulai.');
   $('rows').replaceChildren(...rows.map((r, i) => {
     const li = document.createElement('li'), title = document.createElement('strong'), detail = document.createElement('small');
-    title.textContent = r.title || 'Nama kosong';
-    const marketTag = [r.localeCode || r.country, r.channelName || 'Channel belum dipilih', r.narrationLang].filter(Boolean).join(' · ');
+    if (r.status === 'done' && r.zara?.state !== 'verified') {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = selectedIndices.has(i);
+      cb.style.marginRight = '.45rem';
+      cb.onchange = () => { if (cb.checked) selectedIndices.add(i); else selectedIndices.delete(i); if ($('zara-send-selected')) $('zara-send-selected').disabled = busy || !selectedIndices.size; };
+      title.append(cb);
+    }
+    title.append(document.createTextNode(r.title || 'Nama kosong'));
+    const marketTag = [r.localeCode || r.country, r.channelName || 'Nexora Finds USA', r.narrationLang].filter(Boolean).join(' · ');
     detail.textContent = [r.sheet + ' · baris ' + r.line, r.price, marketTag, ({done:'Selesai', failed:'Gagal · ' + r.error, running:r.stage || 'Memproses…', ready:'Menunggu'})[r.status]].filter(Boolean).join(' | ');
     li.append(title, detail);
     if (r.status === 'done' || r.hasPrevious) {
@@ -179,24 +210,74 @@ async function narrationForRow(row, context) {
   const bytes = Uint8Array.from(atob(audio.audioBase64), c => c.charCodeAt(0));
   return context.decodeAudioData(bytes.buffer);
 }
-async function deliverRow(row, index) {
+async function waitIfPaused() {
+  while (paused && !stopRequested) {
+    await new Promise(r => setTimeout(r, 400));
+  }
+}
+
+async function deliverRow(row, index, slotIndex = 0) {
   const progress = note => { row.zara = {state:'pending',note}; display(); };
   try {
-    progress('Memeriksa izin NEXORA…');
-    const outcome = await deliver(row, await read('videos',index), progress);
-    row.zara = {state:outcome.state, videoId:outcome.videoId, channelId:outcome.channelId, channelName:outcome.channelName, note:outcome.note || (outcome.state === 'uploading' ? 'Sedang diproses. Periksa lagi sebentar.' : '')};
+    progress('Memeriksa QC & izin NEXORA…');
+    const schedulePublish = Boolean($('zara-schedule')?.checked);
+    const outcome = await deliver(row, await read('videos',index), progress, { schedulePublish, slotIndex });
+    row.zara = {
+      state: outcome.state,
+      videoId: outcome.videoId,
+      channelId: outcome.channelId,
+      channelName: outcome.channelName,
+      publishAt: outcome.publishAt || null,
+      note: outcome.note || (outcome.publishAt ? `Terjadwal Publish: ${new Date(outcome.publishAt).toLocaleString('id-ID')}` : outcome.state === 'uploading' ? 'Sedang diproses. Periksa lagi sebentar.' : '')
+    };
   } catch (error) { row.zara = {state:'retry',note:error.message}; }
   await write(['config'], tx => tx.objectStore('config').put(batch,'batch'));
   display();
 }
+
+async function deliverBatchIndices(indices) {
+  stopRequested = false;
+  paused = false;
+  let slotIndex = 0;
+  for (const i of indices) {
+    if (stopRequested) break;
+    await waitIfPaused();
+    if (stopRequested) break;
+    const row = batch?.items?.[i];
+    if (!row || row.status !== 'done' || row.zara?.state === 'verified') continue;
+    await deliverRow(row, i, slotIndex++);
+    selectedIndices.delete(i);
+  }
+}
+
 setupZara();
+if ($('auto-pause')) $('auto-pause').onclick = () => { paused = true; display(); };
+if ($('auto-resume')) $('auto-resume').onclick = () => { paused = false; display(); };
+if ($('auto-stop')) $('auto-stop').onclick = () => { stopRequested = true; paused = false; describe('Automation dihentikan oleh CEO.'); display(); };
+if ($('zara-send-all')) $('zara-send-all').onclick = () => exclusive(async () => {
+  const indices = (batch?.items || []).map((r, i) => (r.status === 'done' && r.zara?.state !== 'verified' ? i : -1)).filter(i => i >= 0);
+  await deliverBatchIndices(indices);
+});
+if ($('zara-send-selected')) $('zara-send-selected').onclick = () => exclusive(async () => {
+  await deliverBatchIndices([...selectedIndices].sort((a, b) => a - b));
+});
+if ($('zara-retry-failed')) $('zara-retry-failed').onclick = () => exclusive(async () => {
+  const indices = (batch?.items || []).map((r, i) => (r.status === 'done' && ['retry', 'review'].includes(r.zara?.state) ? i : -1)).filter(i => i >= 0);
+  await deliverBatchIndices(indices);
+});
 $('start').onclick = () => {
   const ctx = new AudioContext();
   const active = ctx.resume();
+  stopRequested = false;
+  paused = false;
   exclusive(async () => {
     await active; const mime = mp4Type();
     if (!mime) throw Error('Perekaman MP4 tidak tersedia. Gunakan Chrome atau Edge terbaru.');
+    let slotIndex = 0;
     for (const [i,row] of batch.items.entries()) {
+      if (stopRequested) break;
+      await waitIfPaused();
+      if (stopRequested) break;
       if (row.status === 'done') continue;
       row.status = 'running'; display();
       let blob;
@@ -212,9 +293,11 @@ $('start').onclick = () => {
         tx.objectStore('config').put(batch,'batch');
       });
       display();
-      if (blob && $('zara-auto').checked) await deliverRow(row, i);
+      if (blob && $('zara-auto').checked && !stopRequested) await deliverRow(row, i, slotIndex++);
     }
+    await updateStorageInfo();
   }).finally(() => ctx.close());
 };
 await write(['config'], tx => tx.objectStore('config').delete('voice'));
 await restore();
+await updateStorageInfo();
