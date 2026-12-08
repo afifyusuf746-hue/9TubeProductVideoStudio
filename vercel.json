@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/batch",
+      "destination": "/batch/index.html"
+    },
+    {
+      "source": "/((?!api/|batch/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "functions": {
+    "api/product-copy.py": {
+      "maxDuration": 120
+    }
+  }
+}
