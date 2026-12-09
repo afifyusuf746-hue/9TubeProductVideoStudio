@@ -6,6 +6,7 @@ import {
 } from './shopee-ai-image.js';
 import { illustrationFor, mp4Type, renderProduct } from './shopee-render.js';
 import { createZipBlob } from './zip.js';
+import { deliver, isConnected, setupZara } from './zara.js';
 
 const $ = (id) => document.getElementById(id);
 const request = (operation) =>
@@ -728,28 +729,58 @@ $('copy-all-meta').onclick = async () => {
   message(`Metadata SEO (${batch.items.length} produk) berhasil disalin.`);
 };
 
-// Preserve NEXORA / YouTube Adhella Zara handoff integration
-let zaraPopup = null;
-$('zara-connect').onclick = () => {
-  if (zaraPopup && !zaraPopup.closed) {
-    zaraPopup.focus();
-    return;
-  }
-  zaraPopup = window.open('https://nexora-ai-holding.vercel.app/zara.html', 'nexora-zara', 'width=690,height=740');
-  $('zara-status').textContent = zaraPopup
-    ? 'Klik “Izinkan 9Tube pada sesi ini” di jendela NEXORA untuk menghubungkan YouTube Adhella.'
-    : 'Izinkan pop-up untuk menghubungkan YouTube Adhella.';
-};
+// Real NEXORA / TubeBot Zara upload integration targeting connected channel Andy Prabowo (UCnouNQf2q1xneGj70ensy-Q)
+setupZara();
 
 $('zara-send-all').onclick = async () => {
   if (!batch?.items?.length) return;
-  const doneRows = batch.items.filter((r) => r.status === 'done');
-  if (!doneRows.length) return;
-  const allMeta = doneRows.map((r) => buildSeoMetadata(r));
-  await navigator.clipboard.writeText(
-    allMeta.map((m) => `${m.seoTitle}\n${m.description}`).join('\n\n---\n\n')
-  );
-  $('zara-status').textContent = `${doneRows.length} video siap unggah ke ${selectedPlatform()} — metadata SEO sudah disalin ke clipboard.`;
+  if (!isConnected()) {
+    $('zara-status').textContent = 'Klik "Hubungkan YouTube Andy Prabowo (Zara)" dan izinkan sesi di jendela NEXORA terlebih dahulu.';
+    return;
+  }
+  const doneIndices = batch.items
+    .map((r, idx) => (r.status === 'done' && r.zara?.state !== 'verified' ? idx : -1))
+    .filter((idx) => idx >= 0)
+    .slice(0, 5);
+  if (!doneIndices.length) {
+    $('zara-status').textContent = 'Tidak ada video selesai baru yang belum diunggah.';
+    return;
+  }
+  const btn = $('zara-send-all');
+  btn.disabled = true;
+  const uploaded = [];
+  try {
+    for (const idx of doneIndices) {
+      const row = batch.items[idx];
+      const blob = await read('videos', idx);
+      if (!(blob instanceof Blob) || !blob.size) continue;
+      const meta = buildSeoMetadata(row);
+      const payloadRow = {
+        ...row,
+        seoTitle: meta.seoTitle,
+        seoDescription: meta.description,
+        channelKey: 'nexora_finds_usa',
+        narrationLang: selectedVoice().startsWith('pt-') ? 'pt-BR' : 'en-US',
+      };
+      const outcome = await deliver(
+        payloadRow,
+        blob,
+        (note) => { $('zara-status').textContent = `[${row.title.slice(0, 30)}] ${note}`; },
+        { schedulePublish: false }
+      );
+      row.zara = { state: outcome.state, videoId: outcome.videoId, channelId: outcome.channelId };
+      if (outcome.videoId) uploaded.push(`https://youtu.be/${outcome.videoId}`);
+      await ensureBatch();
+    }
+    $('zara-status').textContent = uploaded.length
+      ? `Berhasil unggah ${uploaded.length} video ke Andy Prabowo (UCnouNQf2q1xneGj70ensy-Q): ${uploaded.join(', ')}`
+      : 'Pengiriman selesai. Periksa status di NEXORA /zara.html.';
+  } catch (err) {
+    $('zara-status').textContent = 'Gagal unggah ke Zara: ' + err.message;
+  } finally {
+    btn.disabled = false;
+    display();
+  }
 };
 
 await restore();
