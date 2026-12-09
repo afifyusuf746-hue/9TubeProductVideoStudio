@@ -6,7 +6,16 @@ export function illustrationFor(title) {
   return null;
 }
 
-async function productImage(file, title) {
+async function productImage(file, title, remoteImageUrl) {
+  if (!file && remoteImageUrl) {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = '/api/image-proxy?url=' + encodeURIComponent(remoteImageUrl);
+      await img.decode();
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) return { image: img, visual: 'photo' };
+    } catch {}
+  }
   const illustration = file ? null : illustrationFor(title);
   if (!file && !illustration) return { image: null, visual: 'text' };
   const url = file ? URL.createObjectURL(file) : new URL(illustration, import.meta.url).href;
@@ -78,7 +87,7 @@ export function mp4Type() {
 
 export async function renderProduct(row, file, context, narration, mime) {
   if (!row.title) throw Error('Nama produk kosong.');
-  const { image, visual } = await productImage(file, row.title);
+  const { image, visual } = await productImage(file, row.title, row.image);
   let recorder, capture, destination, source, interval, deadline;
   try {
     const canvas = document.createElement('canvas'); canvas.width = 720; canvas.height = 1280;
