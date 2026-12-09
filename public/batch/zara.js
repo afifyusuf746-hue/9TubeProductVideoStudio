@@ -23,6 +23,15 @@ export const CHANNELS = {
     narrationLang: 'pt-BR',
     voiceId: 'pt-BR-FranciscaNeural',
   },
+  adhella: {
+    key: 'adhella',
+    channelId: '',
+    label: 'YouTube Adhella',
+    country: 'ID',
+    localeCode: 'US_USD_en',
+    narrationLang: 'en-US',
+    voiceId: 'en-US-AriaNeural',
+  },
 };
 
 const pending = new Map();

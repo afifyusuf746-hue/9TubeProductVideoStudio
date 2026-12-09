@@ -190,6 +190,7 @@ function runBatch(redo) {
       }
       let blob;
       try {
+        row.narrationText = story(row);
         const result = await renderProduct(row, await read('images', index), audio, sound, mime);
         blob = result.blob;
         row.visual = result.visual;
