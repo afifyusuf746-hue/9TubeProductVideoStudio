@@ -14,18 +14,49 @@ let clockOffsetMs = 0;
 
 export const EDGE_FEMALE_VOICES = [
   {
+    id: 'id-ID-GadisNeural',
+    provider: 'edge-neural',
+    gender: 'female',
+    lang: 'id-ID',
+    label: 'Gadis — Bahasa Indonesia (Perempuan, Natural)',
+    accent: 'Indonesia',
+    sampleText: 'Halo! Yuk lihat produk pilihan Shopee hari ini dengan detail lengkap dan harga terbaik.'
+  },
+  {
+    id: 'id-ID-ArdiNeural',
+    provider: 'edge-neural',
+    gender: 'male',
+    lang: 'id-ID',
+    label: 'Ardi — Bahasa Indonesia (Laki-laki, Tegas)',
+    accent: 'Indonesia',
+    sampleText: 'Halo! Cek rekomendasi produk Shopee pilihan berikut ini, tautan ada di deskripsi.'
+  },
+  {
     id: 'en-US-AriaNeural',
     provider: 'edge-neural',
-    label: 'Aria — US English (Warm & Expressive)',
+    gender: 'female',
+    lang: 'en-US',
+    label: 'Aria — US English (Female, Warm & Expressive)',
     accent: 'US English',
     sampleText: "Hello! Welcome to 9Tube Product Video Studio. Let's explore today's featured product."
   },
   {
     id: 'en-US-JennyNeural',
     provider: 'edge-neural',
-    label: 'Jenny — US English (Clear & Friendly)',
+    gender: 'female',
+    lang: 'en-US',
+    label: 'Jenny — US English (Female, Clear & Friendly)',
     accent: 'US English',
     sampleText: 'Hi there! Here is a closer look at the verified product details and current price.'
+  },
+  {
+    id: 'en-US-GuyNeural',
+    provider: 'edge-neural',
+    gender: 'male',
+    lang: 'en-US',
+    label: 'Guy — US English (Male, Clear & Confident)',
+    accent: 'US English',
+    sampleText: 'Check out today’s featured Shopee product. The affiliate link is in the description.'
   },
   {
     id: 'en-US-MichelleNeural',

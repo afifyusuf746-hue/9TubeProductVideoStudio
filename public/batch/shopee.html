@@ -5,30 +5,101 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Video Massal Shopee · 9Tube</title>
   <style>
-    *{box-sizing:border-box}body{margin:0;background:#0b1020;color:#eff3fa;font:16px/1.5 system-ui,sans-serif}
-    main{max-width:960px;margin:auto;padding:1.75rem 1rem 4rem}nav{display:flex;flex-wrap:wrap;gap:1rem}
-    a{color:#95ede7}h1{font-size:clamp(2rem,5vw,3rem);margin:1.25rem 0 .4rem;line-height:1.1}
+    *{box-sizing:border-box}body{margin:0;background:#0b1020;color:#eff3fa;font:15px/1.5 system-ui,sans-serif}
+    main{max-width:1040px;margin:auto;padding:1.5rem 1rem 4rem}nav{display:flex;flex-wrap:wrap;gap:1rem}
+    a{color:#95ede7}h1{font-size:clamp(1.8rem,4.5vw,2.6rem);margin:1rem 0 .35rem;line-height:1.15}
     p{color:#c6cfdf}.controls,li{background:#141d31;border:1px solid #303b54;border-radius:14px;padding:1rem}
-    .controls{display:grid;gap:.85rem}label{display:block;font-weight:650}input{max-width:100%;font:inherit;color:#dbe5ee}
-    button{border:0;border-radius:7px;padding:.55rem .85rem;background:#96ede2;color:#102623;font:650 15px system-ui;cursor:pointer}
-    button:disabled{opacity:.55;cursor:default}button.secondary{background:#293853;color:#eff3fa}
-    ul{list-style:none;padding:0;display:grid;gap:.55rem}small{display:block;color:#b8c4d9}
-    .actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.65rem}
-    #message{white-space:pre-line}.controls p{margin:0}.status{margin:.2rem 0}
-    strong{overflow-wrap:anywhere}li input{width:min(100%,22rem)}
+    .controls{display:grid;gap:.85rem}label{display:block;font-weight:650;margin-bottom:.2rem}
+    input,select{max-width:100%;font:inherit;color:#eff3fa;background:#0f172a;border:1px solid #334155;border-radius:7px;padding:.45rem .6rem}
+    input[type="file"]{background:transparent;border:0;padding:0;color:#dbe5ee}
+    button{border:0;border-radius:7px;padding:.52rem .85rem;background:#96ede2;color:#102623;font:650 14px system-ui;cursor:pointer}
+    button:disabled{opacity:.5;cursor:default}button.secondary{background:#293853;color:#eff3fa}
+    button.warn{background:#f59e0b;color:#0f172a}
+    ul{list-style:none;padding:0;display:grid;gap:.75rem}small{display:block;color:#b8c4d9}
+    .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.75rem}
+    .actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
+    #message{white-space:pre-line;font-weight:600;color:#a6f0e1}.controls p{margin:0}.status{margin:.25rem 0}
+    .stats-bar{display:flex;flex-wrap:wrap;gap:.5rem}
+    .stat-pill{background:#0f172a;border:1px solid #334155;border-radius:999px;padding:.25rem .7rem;font-size:13px;color:#e2e8f0}
+    .stat-pill strong{color:#96ede2}
+    .row-grid{display:grid;grid-template-columns:228px 1fr;gap:.95rem;align-items:start}
+    .scene-strip{display:grid;grid-template-columns:repeat(3,72px);gap:6px}
+    .thumb-box{width:72px;height:128px;border-radius:8px;background:#0f172a;border:1px solid #303b54;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;font-size:10px;color:#94a3b8;padding:3px;position:relative}
+    .thumb-box img{width:100%;height:100%;object-fit:cover;display:block}
+    .thumb-tag{position:absolute;bottom:2px;left:2px;right:2px;background:rgba(11,16,32,.82);color:#e2e8f0;font-size:9px;border-radius:4px;padding:1px 2px}
+    .source-badge{display:inline-block;padding:.12rem .5rem;border-radius:999px;font-size:12px;font-weight:650;margin-left:.4rem;vertical-align:middle}
+    .source-original{background:#0f766e;color:#ecfdf5}.source-ai{background:#1d4ed8;color:#eff6ff}.source-failed{background:#b91c1c;color:#fef2f2}
+    .stage-badge{display:inline-block;padding:.12rem .5rem;border-radius:6px;font-size:12px;font-weight:650;background:#1e293b;color:#fde68a;margin-top:.25rem}
+    .error-box{margin-top:.35rem;padding:.45rem .6rem;border-radius:8px;background:rgba(185,28,28,.2);border:1px solid rgba(248,113,113,.45);color:#fecaca;font-size:13px}
+    details.prompt-box{margin-top:.45rem;font-size:13px;color:#94a3b8}
+    details.prompt-box summary{cursor:pointer;color:#95ede7}
+    @media (max-width:680px){.row-grid{grid-template-columns:1fr}.scene-strip{grid-template-columns:repeat(3,1fr)}.thumb-box{width:100%;height:130px}}
   </style>
 </head>
 <body><main>
   <nav aria-label="Navigasi 9Tube"><a href="/">9Tube Studio</a><a href="/batch">Batch AliExpress</a></nav>
-  <h1>Video Massal Shopee</h1>
-  <p>Impor produk Shopee dan unduh MP4 vertikal dengan suara AI perempuan berbahasa Inggris.</p>
-  <section class="controls" aria-label="Impor produk">
-    <label for="catalog">File produk Shopee (CSV, XLS, atau XLSX)</label>
-    <input id="catalog" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-    <p>Produk tanpa foto memakai ilustrasi AI jika tersedia untuk jenisnya. Bapak dapat menambahkan foto sendiri per produk.</p>
-    <div class="actions"><button id="start" disabled>Proses semua produk</button><button id="redo" class="secondary" hidden>Render ulang video dengan ilustrasi AI</button><button id="stop" class="secondary" hidden>Hentikan setelah video ini</button></div>
+  <h1>Video Massal Shopee · AI Studio</h1>
+  <p>Impor produk Shopee (CSV/XLS/XLSX), generate 3 adegan gambar AI fotorealistis 9:16, dan render MP4 1080×1920 (20–45 detik).</p>
+
+  <section class="controls" aria-label="Pengaturan Batch Shopee">
+    <div>
+      <label for="catalog">1. File Produk Shopee (CSV, XLS, atau XLSX)</label>
+      <input id="catalog" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <label for="voice-select">2. Pengisi Suara AI (Default: Indonesia)</label>
+        <select id="voice-select">
+          <option value="id-ID-GadisNeural" selected>Gadis — Indonesia (Perempuan, Natural)</option>
+          <option value="id-ID-ArdiNeural">Ardi — Indonesia (Laki-laki, Tegas)</option>
+          <option value="en-US-JennyNeural">Jenny — English US (Perempuan)</option>
+          <option value="en-US-AriaNeural">Aria — English US (Perempuan)</option>
+          <option value="en-US-GuyNeural">Guy — English US (Laki-laki)</option>
+          <option value="custom-audio">Rekaman Suara Sendiri (MP3 / WAV)</option>
+        </select>
+        <div class="actions">
+          <button id="preview-voice" class="secondary" type="button">Preview Suara</button>
+          <input id="user-audio" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" hidden>
+        </div>
+        <small id="user-audio-info"></small>
+      </div>
+
+      <div>
+        <label for="platform-select">3. Kanal Publikasi &amp; CTA</label>
+        <select id="platform-select">
+          <option value="youtube_adhella" selected>YouTube Adhella Aulya</option>
+          <option value="facebook_adhella">Facebook Adhella</option>
+          <option value="shopee_affiliate">Shopee Affiliate (Keranjang Kuning)</option>
+        </select>
+        <label for="concurrency-select" style="margin-top:.55rem">Proses Paralel Gambar AI</label>
+        <select id="concurrency-select">
+          <option value="1">1 paralel (paling aman anti rate-limit)</option>
+          <option value="2" selected>2 paralel (seimbang)</option>
+          <option value="3">3 paralel (cepat)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="generate-images" class="secondary" hidden>Generate Gambar AI Massal (3 Adegan)</button>
+      <button id="start" disabled>Proses Semua Produk (Gambar AI + Video MP4)</button>
+      <button id="retry-failed" class="warn" hidden>Retry Produk Gagal</button>
+      <button id="stop" class="secondary" hidden>Hentikan Setelah Video Ini</button>
+      <button id="download-zip" class="secondary" hidden>Unduh Semua MP4 (ZIP)</button>
+      <button id="copy-all-meta" class="secondary" hidden>Salin Semua Judul &amp; Deskripsi</button>
+    </div>
+
+    <div class="actions" id="zara-bar">
+      <button id="zara-connect" class="secondary" type="button">Hubungkan YouTube Adhella (Zara)</button>
+      <button id="zara-send-all" class="secondary" type="button" hidden>Kirim Semua MP4 Selesai ke YouTube Adhella</button>
+      <small id="zara-status">Opsional: hubungkan akun NEXORA untuk kirim video langsung ke YouTube Adhella.</small>
+    </div>
+
+    <div class="stats-bar" id="stats-bar"></div>
     <div id="message" role="status" aria-live="polite"></div>
   </section>
+
   <ul id="products" aria-label="Produk dalam batch"></ul>
 </main><script type="module" src="./shopee.js"></script></body>
 </html>

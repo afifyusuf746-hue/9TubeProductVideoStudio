@@ -64,6 +64,20 @@ def open_sheets(data):
         yield (("CSV", csv.reader(io.StringIO(content, newline=""), dialect, strict=True)),)
 
 
+def optional_image_url(row):
+    for col in ("gambar", "image", "image url", "foto produk", "link gambar", "thumbnail"):
+        val = row.get(col, "")
+        if not val:
+            continue
+        try:
+            url = urlsplit(val)
+            if url.scheme in ("https", "http") and url.netloc:
+                return val[:1000]
+        except ValueError:
+            continue
+    return ""
+
+
 def products(data):
     results, seen = [], set()
     skipped = {"duplicate": 0, "invalid": 0}
@@ -92,10 +106,15 @@ def products(data):
                     skipped["duplicate"] += 1
                     continue
                 seen.add(key)
+                image_url = optional_image_url(row)
+                description = (row.get("deskripsi") or row.get("description") or row.get("spesifikasi") or "")[:600]
+                category = (row.get("kategori") or row.get("category") or "")[:120]
                 results.append({
                     "id": product_id, "title": title[:500], "price": row.get("harga", "")[:80],
                     "shop": row.get("nama toko", "")[:160], "link": link,
-                    "productUrl": row.get("link produk", ""), "sheet": sheet, "line": number
+                    "productUrl": row.get("link produk", ""), "image": image_url,
+                    "description": description, "category": category,
+                    "sheet": sheet, "line": number
                 })
                 if len(results) > MAX_PRODUCTS:
                     raise ValueError("Maksimal 1.000 produk per file.")

@@ -1,69 +1,192 @@
-function categoryVisual(title) {
-  const t = String(title || '').toLowerCase();
-  if (/headset|earphone|tws|speaker|mic|audio|bluetooth/.test(t)) return { tag: 'AUDIO & GADGET', c1: '#1d4ed8', c2: '#06b6d4', shape: 'circle' };
-  if (/casing|case|charger|powerbank|holder|stand|hp|phone|usb/.test(t)) return { tag: 'AKSESORIS HP', c1: '#7c3aed', c2: '#ec4899', shape: 'rect' };
-  if (/baju|kaos|kemeja|celana|jaket|tas|sepatu|dress|hijab/.test(t)) return { tag: 'FASHION & GAYA', c1: '#be185d', c2: '#f59e0b', shape: 'diamond' };
-  if (/skincare|serum|lip|parfum|sabun|cream|bedak|makeup/.test(t)) return { tag: 'BEAUTY & CARE', c1: '#db2777', c2: '#fb7185', shape: 'circle' };
-  if (/dapur|botol|tumbler|panci|pisau|blender|lampu|rak|rumah/.test(t)) return { tag: 'HOME & LIVING', c1: '#0f766e', c2: '#34d399', shape: 'rect' };
-  return { tag: 'PRODUK PILIHAN', c1: '#0284c7', c2: '#38bdf8', shape: 'diamond' };
-}
-
-function generateSvgIllustration(title) {
-  const { tag, c1, c2 } = categoryVisual(title);
-  const safeTitle = String(title || 'Produk Shopee').replace(/[<>&"']/g, '').slice(0, 36);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="620" height="620" viewBox="0 0 620 620">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>
-    <rect width="620" height="620" rx="36" fill="#0f1b2e"/>
-    <circle cx="310" cy="270" r="165" fill="url(#g)" opacity="0.22"/>
-    <circle cx="310" cy="270" r="120" fill="url(#g)" opacity="0.88"/>
-    <rect x="255" y="215" width="110" height="110" rx="24" fill="#ffffff" opacity="0.92"/>
-    <path d="M280 270 l22 22 l42 -44" stroke="${c1}" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="130" y="435" width="360" height="44" rx="22" fill="#1e293b" stroke="${c2}" stroke-width="2"/>
-    <text x="310" y="464" font-family="sans-serif" font-size="22" font-weight="bold" fill="#e2e8f0" text-anchor="middle">${tag}</text>
-    <text x="310" y="528" font-family="sans-serif" font-size="24" font-weight="bold" fill="#ffffff" text-anchor="middle">${safeTitle}</text>
-  </svg>`;
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-}
+import {
+  buildThreeScenePrompts,
+  cleanProductName,
+  detectProductCategory,
+  generateAiProductScenes
+} from './shopee-ai-image.js';
 
 export function illustrationFor(title) {
   if (/\btempered\s+glass\b/i.test(title)) return './illustrations/tempered-glass.webp';
   if (/\bkabel\b/i.test(title) && /\bmicro\s*usb\b|\busb\s*micro\b/i.test(title)) {
     return './illustrations/micro-usb.webp';
   }
-  return generateSvgIllustration(title);
+  return null;
 }
 
-async function productImage(file, title, remoteImageUrl) {
-  if (!file && remoteImageUrl) {
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.src = '/api/image-proxy?url=' + encodeURIComponent(remoteImageUrl);
-      await img.decode();
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) return { image: img, visual: 'photo' };
-    } catch {}
-  }
-  const illustration = file ? null : illustrationFor(title);
-  if (!file && !illustration) return { image: null, visual: 'text' };
-  const url = file
-    ? URL.createObjectURL(file)
-    : illustration.startsWith('data:')
-      ? illustration
-      : new URL(illustration, import.meta.url).href;
+async function decodeImageUrl(url) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = url;
+  await img.decode();
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) return img;
+  throw new Error('Dimensi gambar 0.');
+}
+
+async function decodeBlob(blob) {
+  const url = URL.createObjectURL(blob);
   try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    return { image, visual: file ? 'photo' : 'ai' };
+    return await decodeImageUrl(url);
   } finally {
-    if (file) URL.revokeObjectURL(url);
+    URL.revokeObjectURL(url);
   }
+}
+
+export async function resolveProductVisuals(row, file, cachedScenes = {}, options = {}) {
+  const onStage = typeof options.onStage === 'function' ? options.onStage : () => {};
+
+  onStage('Mencari gambar asli');
+
+  if (file) {
+    try {
+      const image = await decodeBlob(file);
+      return {
+        image_source: 'original',
+        visual: 'photo',
+        scenes: [
+          { image, scene: 'main', label: 'Foto Produk Asli', provider: 'upload', panDir: 1 },
+          { image, scene: 'usage', label: 'Detail Produk Asli', provider: 'upload', panDir: -1 },
+          { image, scene: 'lifestyle', label: 'Tampilan Produk', provider: 'upload', panDir: 0.5 }
+        ],
+        generatedScenes: null,
+        prompts: buildThreeScenePrompts(row)
+      };
+    } catch {
+      // Uploaded file invalid; continue checking URL
+    }
+  }
+
+  if (row?.image) {
+    try {
+      const image = await decodeImageUrl('/api/image-proxy?url=' + encodeURIComponent(row.image));
+      return {
+        image_source: 'original',
+        visual: 'photo',
+        scenes: [
+          { image, scene: 'main', label: 'Foto Produk Shopee', provider: 'shopee-url', panDir: 1 },
+          { image, scene: 'usage', label: 'Detail Produk', provider: 'shopee-url', panDir: -1 },
+          { image, scene: 'lifestyle', label: 'Tampilan Produk', provider: 'shopee-url', panDir: 0.5 }
+        ],
+        generatedScenes: null,
+        prompts: buildThreeScenePrompts(row)
+      };
+    } catch {
+      // Remote URL failed; fall through to allowed local / AI generation
+    }
+  }
+
+  const staticIllus = illustrationFor(row?.title);
+  if (staticIllus) {
+    try {
+      const url = new URL(staticIllus, import.meta.url).href;
+      const image = await decodeImageUrl(url);
+      return {
+        image_source: 'ai_generated',
+        visual: 'ai',
+        scenes: [
+          { image, scene: 'main', label: 'Ilustrasi Resmi Produk', provider: 'local-illustration', panDir: 1 },
+          { image, scene: 'usage', label: 'Detail Ilustrasi', provider: 'local-illustration', panDir: -1 },
+          { image, scene: 'lifestyle', label: 'Tampilan Produk', provider: 'local-illustration', panDir: 0.5 }
+        ],
+        generatedScenes: null,
+        prompts: buildThreeScenePrompts(row)
+      };
+    } catch {
+      // Fall through to AI generator
+    }
+  }
+
+  onStage('Generate gambar AI');
+  const aiBundle = await generateAiProductScenes(row, cachedScenes, options);
+  const sceneOrder = ['main', 'usage', 'lifestyle'];
+  const decodedScenes = [];
+
+  for (let i = 0; i < sceneOrder.length; i++) {
+    const key = sceneOrder[i];
+    const entry = aiBundle.scenes[key];
+    if (!entry?.blob) continue;
+    try {
+      const image = await decodeBlob(entry.blob);
+      decodedScenes.push({
+        image,
+        scene: key,
+        label: entry.label,
+        provider: entry.provider,
+        panDir: i === 0 ? 1 : i === 1 ? -1 : 0.6
+      });
+    } catch {
+      // Skip corrupted scene
+    }
+  }
+
+  if (decodedScenes.length === 0) {
+    const reason = aiBundle.errors?.join('; ') || 'Seluruh generator gambar AI gagal.';
+    const err = new Error(`GAGAL GENERATE GAMBAR: ${reason}`);
+    err.code = 'AI_IMAGE_FAILED';
+    throw err;
+  }
+
+  // Ensure at least 3 visual scenes by cycling if partial (e.g. 2/3 succeeded)
+  while (decodedScenes.length < 3) {
+    const src = decodedScenes[decodedScenes.length % decodedScenes.length];
+    decodedScenes.push({ ...src, panDir: decodedScenes.length === 1 ? -1 : 0.6 });
+  }
+
+  onStage('Gambar AI berhasil');
+  return {
+    image_source: 'ai_generated',
+    visual: 'ai',
+    scenes: decodedScenes,
+    generatedScenes: aiBundle.scenes,
+    prompts: aiBundle.prompts,
+    category: aiBundle.category
+  };
+}
+
+export function buildVideoSlides(row, targetPlatform = 'youtube_adhella') {
+  const cleanTitle = cleanProductName(row?.title) || 'Produk Pilihan Shopee';
+  const category = detectProductCategory(cleanTitle, row?.category);
+
+  const benefitByCategory = {
+    automotive: 'Praktis untuk perawatan dan kenyamanan berkendara harian.',
+    fashion: 'Tampilan rapi dan nyaman dipakai untuk aktivitas sehari-hari.',
+    kitchen: 'Memudahkan aktivitas memasak dan persiapan dapur lebih praktis.',
+    household: 'Membantu rumah lebih rapi, bersih, dan nyaman setiap hari.',
+    electronics: 'Mendukung aktivitas kerja dan hiburan dengan koneksi praktis.',
+    general: 'Solusi praktis untuk kebutuhan harian dengan desain fungsional.'
+  };
+
+  const highlightByCategory = {
+    automotive: 'Material kokoh, mudah dipasang, dan sesuai spesifikasi kendaraan.',
+    fashion: 'Model modern dengan detail potongan rapi untuk berbagai gaya.',
+    kitchen: 'Desain fungsional, mudah dibersihkan, dan awet digunakan.',
+    household: 'Hemat ruang, ringan, dan dirancang untuk pemakaian harian.',
+    electronics: 'Desain ringkas, responsif, dan kompatibel untuk pemakaian rutin.',
+    general: 'Kualitas pilihan dengan detail spesifikasi jelas di halaman produk.'
+  };
+
+  const ctaByPlatform = {
+    youtube_adhella: 'Cek tautan produk Shopee di deskripsi video YouTube Adhella!',
+    facebook_adhella: 'Klik tautan produk di komentar atau caption Facebook Adhella!',
+    shopee_affiliate: 'Cek produk di keranjang kuning atau klik link Shopee sekarang!'
+  };
+
+  return [
+    { label: '1/5 · PRODUK', text: cleanTitle },
+    { label: '2/5 · MANFAAT UTAMA', text: benefitByCategory[category] || benefitByCategory.general },
+    { label: '3/5 · KEUNGGULAN', text: highlightByCategory[category] || highlightByCategory.general },
+    {
+      label: '4/5 · HARGA / PROMO',
+      text: row?.price ? `Harga saat ekspor: ${row.price}` : 'Cek promo & harga terbaru langsung di Shopee.'
+    },
+    { label: '5/5 · CTA', text: ctaByPlatform[targetPlatform] || ctaByPlatform.youtube_adhella }
+  ];
 }
 
 function linesFor(ctx, text, width, maximum) {
   const lines = [];
   let line = '';
-  for (const word of text.split(/\s+/)) {
+  for (const word of String(text || '').split(/\s+/)) {
+    if (!word) continue;
     const next = line ? line + ' ' + word : word;
     if (line && ctx.measureText(next).width > width) {
       lines.push(line);
@@ -74,42 +197,151 @@ function linesFor(ctx, text, width, maximum) {
   }
   if (line) lines.push(line);
   const visible = lines.slice(0, maximum);
-  if (lines.length > maximum) visible[maximum - 1] += '…';
+  if (lines.length > maximum && visible.length) visible[maximum - 1] += '…';
   return visible;
 }
 
-function draw(ctx, image, visual, row, progress) {
-  const w = 720, h = 1280;
-  ctx.fillStyle = '#0d1627'; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#a6f0e1'; ctx.font = '600 28px sans-serif';
-  ctx.fillText('PILIHAN PRODUK SHOPEE', 38, 84);
-  ctx.fillStyle = '#182942'; ctx.fillRect(24, 132, 672, 670);
-  if (image) {
-    const scale = Math.min(620 / image.naturalWidth, 620 / image.naturalHeight) * (0.97 + 0.03 * progress);
-    const iw = image.naturalWidth * scale, ih = image.naturalHeight * scale;
-    ctx.drawImage(image, (w - iw) / 2, 467 - ih / 2, iw, ih);
-    if (visual === 'ai') {
-      ctx.fillStyle = '#0d1627';
-      ctx.fillRect(44, 149, 148, 38);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '650 24px sans-serif';
-      ctx.fillText('Ilustrasi AI', 55, 176);
-    }
-  } else {
-    ctx.fillStyle = '#a6f0e1'; ctx.fillRect(58, 250, 100, 4);
-    ctx.fillStyle = '#fff'; ctx.font = '700 48px sans-serif';
-    linesFor(ctx, row.title, 592, 7).forEach((line, i) => ctx.fillText(line, 58, 323 + 57 * i, 592));
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
+
+function drawSceneImage(ctx, sceneObj, stageX, stageY, stageW, stageH, localProgress, alpha) {
+  const img = sceneObj.image;
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+
+  // Exclude bottom 5% on Pollinations images to ensure zero corner watermark
+  const isPollinations = String(sceneObj.provider || '').startsWith('pollinations');
+  const srcW = img.naturalWidth;
+  const srcH = isPollinations ? Math.floor(img.naturalHeight * 0.94) : img.naturalHeight;
+
+  const zoom = 1.0 + 0.08 * localProgress;
+  const baseScale = Math.max(stageW / srcW, stageH / srcH) * zoom;
+  const dw = srcW * baseScale;
+  const dh = srcH * baseScale;
+  const panX = (dw - stageW) * 0.35 * (localProgress - 0.5) * (sceneObj.panDir || 1);
+  const dx = stageX + (stageW - dw) / 2 + panX;
+  const dy = stageY + (stageH - dh) / 2;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(img, 0, 0, srcW, srcH, dx, dy, dw, dh);
+  ctx.restore();
+}
+
+function draw(ctx, scenes, imageSource, row, progress, slides, targetPlatform) {
+  const w = 1080;
+  const h = 1920;
+
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#070d1a');
+  bg.addColorStop(1, '#0f172a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Full-bleed vertical stage (9:16) with top/bottom dark gradient for legibility
+  const stageX = 36;
+  const stageY = 128;
+  const stageW = 1008;
+  const stageH = 1080;
+
+  ctx.save();
+  drawRoundedRect(ctx, stageX, stageY, stageW, stageH, 34);
+  ctx.fillStyle = '#111c33';
+  ctx.fill();
+  ctx.clip();
+
+  const totalScenes = scenes.length;
+  const scaled = progress * totalScenes;
+  const idxA = Math.min(totalScenes - 1, Math.floor(scaled));
+  const localProg = scaled - idxA;
+  const fadeWindow = 0.16;
+
+  drawSceneImage(ctx, scenes[idxA], stageX, stageY, stageW, stageH, localProg, 1);
+
+  if (idxA < totalScenes - 1 && localProg > 1 - fadeWindow) {
+    const blend = (localProg - (1 - fadeWindow)) / fadeWindow;
+    drawSceneImage(ctx, scenes[idxA + 1], stageX, stageY, stageW, stageH, 0, blend);
   }
-  ctx.fillStyle = '#fff'; ctx.font = '700 35px sans-serif';
-  const label = image ? row.title : row.shop;
-  linesFor(ctx, label, 644, 4).forEach((line, i) => ctx.fillText(line, 38, 873 + 43 * i, 644));
-  if (row.price) {
-    ctx.fillStyle = '#a6f0e1'; ctx.font = '700 38px sans-serif';
-    ctx.fillText('Harga saat ekspor: ' + row.price, 38, 1090, 644);
+  ctx.restore();
+
+  // Top Header + AI Disclosure Badge
+  ctx.fillStyle = '#a6f0e1';
+  ctx.font = '700 32px sans-serif';
+  ctx.fillText('9TUBE SHOPEE STUDIO', 44, 82);
+
+  const badgeText = imageSource === 'original' ? 'Foto Asli Produk' : 'Ilustrasi AI';
+  const badgeColor = imageSource === 'original' ? '#0f766e' : '#1d4ed8';
+  ctx.save();
+  drawRoundedRect(ctx, w - 310, 44, 266, 54, 27);
+  ctx.fillStyle = badgeColor;
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 25px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(badgeText, w - 177, 80);
+  ctx.restore();
+
+  // Scene indicator pill inside stage
+  const activeScene = scenes[idxA];
+  if (activeScene?.label) {
+    ctx.save();
+    drawRoundedRect(ctx, 58, 152, 420, 48, 24);
+    ctx.fillStyle = 'rgba(11, 16, 32, 0.78)';
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '600 22px sans-serif';
+    ctx.fillText(activeScene.label, 80, 184, 380);
+    ctx.restore();
   }
-  ctx.fillStyle = '#bac8dc'; ctx.font = '500 26px sans-serif';
-  ctx.fillText('Cek harga terbaru di tautan afiliasi.', 38, 1130, 644);
-  const subText = String(row.narrationText || '').trim();
+
+  // Slide Card (5 slides across duration)
+  const slideIdx = Math.min(slides.length - 1, Math.floor(progress * slides.length));
+  const slide = slides[slideIdx] || slides[0];
+
+  ctx.save();
+  drawRoundedRect(ctx, 44, 1236, 992, 224, 26);
+  ctx.fillStyle = 'rgba(20, 32, 56, 0.94)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(166, 240, 225, 0.35)';
+  ctx.stroke();
+
+  ctx.fillStyle = '#a6f0e1';
+  ctx.font = '700 25px sans-serif';
+  ctx.fillText(slide.label, 76, 1286);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 36px sans-serif';
+  linesFor(ctx, slide.text, 928, 3).forEach((line, i) => {
+    ctx.fillText(line, 76, 1340 + i * 46, 928);
+  });
+  ctx.restore();
+
+  // Price & Platform CTA
+  ctx.fillStyle = '#a6f0e1';
+  ctx.font = '700 42px sans-serif';
+  ctx.fillText(row?.price ? `Harga: ${row.price}` : 'Cek Harga Promo di Shopee', 48, 1524, 984);
+
+  const ctaLabel =
+    targetPlatform === 'facebook_adhella'
+      ? 'Lihat link produk di Facebook Adhella'
+      : targetPlatform === 'shopee_affiliate'
+        ? 'Cek produk di keranjang kuning'
+        : 'Cek link produk di deskripsi YouTube Adhella';
+
+  ctx.save();
+  drawRoundedRect(ctx, 44, 1554, 992, 86, 20);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '800 32px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(ctaLabel, 540, 1608, 940);
+  ctx.restore();
+
+  // Subtitle from narrationText
+  const subText = String(row?.narrationText || '').trim();
   if (subText) {
     const words = subText.split(/\s+/);
     const chunks = [];
@@ -117,52 +349,153 @@ function draw(ctx, image, visual, row, progress) {
     const chunk = chunks[Math.min(chunks.length - 1, Math.floor(progress * chunks.length))] || '';
     if (chunk) {
       ctx.save();
-      ctx.fillStyle = 'rgba(11,16,32,0.88)';
-      ctx.fillRect(28, 1164, 664, 78);
+      drawRoundedRect(ctx, 44, 1672, 992, 154, 22);
+      ctx.fillStyle = 'rgba(11, 16, 32, 0.92)';
+      ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 26px sans-serif';
+      ctx.font = '700 33px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(chunk, 360, 1212, 640);
+      linesFor(ctx, chunk, 928, 2).forEach((l, i) => ctx.fillText(l, 540, 1736 + i * 46, 928));
       ctx.restore();
     }
   }
-  ctx.fillRect(0, h - 8, w * progress, 8);
+
+  ctx.fillStyle = '#a6f0e1';
+  ctx.fillRect(0, h - 12, w * progress, 12);
 }
 
 export function mp4Type() {
-  return ['video/mp4;codecs=avc1.42001E,mp4a.40.2', 'video/mp4'].find(t => window.MediaRecorder?.isTypeSupported(t));
+  return ['video/mp4;codecs=avc1.42001E,mp4a.40.2', 'video/mp4'].find((t) => window.MediaRecorder?.isTypeSupported(t));
 }
 
-export async function renderProduct(row, file, context, narration, mime) {
-  if (!row.title) throw Error('Nama produk kosong.');
-  const { image, visual } = await productImage(file, row.title, row.image);
-  let recorder, capture, destination, source, interval, deadline;
+function normalizeAudioDuration(context, sourceBuffer, minSec = 20, maxSec = 45) {
+  const sampleRate = sourceBuffer?.sampleRate || context.sampleRate || 44100;
+  const rawDuration = sourceBuffer?.duration || 0;
+  const targetSec = Math.min(maxSec, Math.max(minSec, rawDuration));
+  const totalFrames = Math.floor(sampleRate * targetSec);
+  const channels = sourceBuffer?.numberOfChannels || 1;
+  const out = context.createBuffer(channels, totalFrames, sampleRate);
+
+  if (sourceBuffer) {
+    const copyFrames = Math.min(totalFrames, sourceBuffer.length);
+    for (let ch = 0; ch < channels; ch++) {
+      const srcData = sourceBuffer.getChannelData(ch);
+      out.getChannelData(ch).set(srcData.subarray(0, copyFrames), 0);
+    }
+  }
+  return out;
+}
+
+export async function validateMp4Blob(blob) {
+  if (!(blob instanceof Blob) || blob.size < 15000) {
+    throw new Error(`Validasi MP4 gagal: ukuran file tidak valid (${blob?.size || 0} bytes).`);
+  }
+  const url = URL.createObjectURL(blob);
   try {
-    const canvas = document.createElement('canvas'); canvas.width = 720; canvas.height = 1280;
-    const ctx = canvas.getContext('2d'); draw(ctx, image, visual, row, 0);
+    const meta = await new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.muted = true;
+      const timer = setTimeout(() => reject(new Error('Timeout membaca metadata MP4.')), 10000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        resolve({ width: video.videoWidth, height: video.videoHeight, duration: video.duration });
+      };
+      video.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error('File MP4 tidak dapat didekode oleh browser.'));
+      };
+      video.src = url;
+    });
+    if (meta.width !== 1080 || meta.height !== 1920) {
+      throw new Error(`Resolusi MP4 tidak sesuai (${meta.width}x${meta.height}, harus 1080x1920).`);
+    }
+    return meta;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function renderProduct(row, file, context, narration, mime, options = {}) {
+  if (!row?.title) throw Error('Nama produk kosong.');
+  const onStage = typeof options.onStage === 'function' ? options.onStage : () => {};
+
+  const resolved = await resolveProductVisuals(row, file, options.cachedScenes, options);
+  const targetPlatform = options.targetPlatform || 'youtube_adhella';
+  const audioBuffer = normalizeAudioDuration(context, narration, 20, 45);
+  const slides = buildVideoSlides(row, targetPlatform);
+
+  onStage('Rendering video');
+  let recorder, capture, destination, source, interval, deadline;
+  let blob;
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1920;
+    const ctx = canvas.getContext('2d');
+    draw(ctx, resolved.scenes, resolved.image_source, row, 0, slides, targetPlatform);
+
     capture = canvas.captureStream(24);
     destination = context.createMediaStreamDestination();
-    source = context.createBufferSource(); source.buffer = narration; source.connect(destination);
+    source = context.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(destination);
+
     const combined = new MediaStream([...capture.getVideoTracks(), ...destination.stream.getAudioTracks()]);
-    recorder = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 2500000 });
+    recorder = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 3500000 });
     const chunks = [];
-    return await new Promise((resolve, reject) => {
-      recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-      recorder.onstop = () => chunks.length ? resolve({ blob: new Blob(chunks, { type: 'video/mp4' }), visual }) : reject(Error('MP4 kosong.'));
+
+    blob = await new Promise((resolve, reject) => {
+      recorder.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      recorder.onstop = () =>
+        chunks.length ? resolve(new Blob(chunks, { type: 'video/mp4' })) : reject(Error('MP4 kosong.'));
       recorder.onerror = () => reject(Error('Browser gagal merekam MP4.'));
-      source.onended = () => { if (recorder.state === 'recording') recorder.stop(); };
-      recorder.start(1000); source.start();
+      source.onended = () => {
+        if (recorder.state === 'recording') recorder.stop();
+      };
+      recorder.start(1000);
+      source.start();
       const begin = context.currentTime;
       interval = setInterval(() => {
-        try { draw(ctx, image, visual, row, Math.min(1, (context.currentTime - begin) / narration.duration)); }
-        catch { reject(Error('Gambar tidak dapat dirender.')); }
+        try {
+          const progress = Math.min(1, (context.currentTime - begin) / audioBuffer.duration);
+          draw(ctx, resolved.scenes, resolved.image_source, row, progress, slides, targetPlatform);
+        } catch {
+          reject(Error('Gambar tidak dapat dirender ke canvas.'));
+        }
       }, 1000 / 24);
-      deadline = setTimeout(() => reject(Error('Render terhenti. Aktifkan tab lalu coba lagi.')), narration.duration * 1000 + 20000);
+      deadline = setTimeout(
+        () => reject(Error('Render terhenti. Aktifkan tab lalu coba lagi.')),
+        audioBuffer.duration * 1000 + 25000
+      );
     });
   } finally {
-    clearInterval(interval); clearTimeout(deadline);
+    clearInterval(interval);
+    clearTimeout(deadline);
     if (recorder?.state === 'recording') recorder.stop();
-    if (source) { source.onended = null; try { source.stop(); } catch {} source.disconnect(); }
-    for (const stream of [capture, destination?.stream]) stream?.getTracks().forEach(t => t.stop());
+    if (source) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {}
+      source.disconnect();
+    }
+    for (const stream of [capture, destination?.stream]) stream?.getTracks().forEach((t) => t.stop());
   }
+
+  onStage('Validasi MP4');
+  const meta = await validateMp4Blob(blob);
+
+  return {
+    blob,
+    meta,
+    visual: resolved.visual,
+    image_source: resolved.image_source,
+    generatedScenes: resolved.generatedScenes,
+    prompts: resolved.prompts,
+    category: resolved.category || 'general'
+  };
 }
