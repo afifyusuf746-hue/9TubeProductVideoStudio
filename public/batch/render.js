@@ -13,19 +13,26 @@ function loadMedia(url, isVideo) {
 }
 
 async function visual(row) {
-  const remote = value => { try { return new URL(value).protocol === 'https:'; } catch { return false; } };
-  if (remote(row.video)) {
+  const remote = value => { try { return ['https:', 'http:'].includes(new URL(value).protocol); } catch { return false; } };
+  if (remote(row.video) && new URL(row.video).protocol === 'https:') {
     try {
       const clip = await loadMedia(row.video, true);
-      try { await clip.play(); return clip; } catch { clip.removeAttribute('src'); clip.load(); }
+      try {
+        await clip.play();
+        if (clip.videoWidth > 0 && clip.videoHeight > 0) return clip;
+      } catch {}
+      clip.pause(); clip.removeAttribute('src'); clip.load();
     } catch { /* Try the product photo. */ }
   }
   if (remote(row.image)) {
-    try { return await loadMedia(row.image, false); } catch {
-      return loadMedia('/api/image-proxy?url=' + encodeURIComponent(row.image), false);
-    }
+    try {
+      const img = await loadMedia(row.image, false);
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) return img;
+    } catch {}
+    const proxied = await loadMedia('/api/image-proxy?url=' + encodeURIComponent(row.image), false);
+    if (proxied.naturalWidth > 0 && proxied.naturalHeight > 0) return proxied;
   }
-  throw Error('Produk tidak memiliki media yang dapat dipakai.');
+  throw Error('Produk tidak memiliki gambar/video valid (dimensi media 0).');
 }
 
 function subtitleChunks(scriptText) {
