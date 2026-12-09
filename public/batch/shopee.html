@@ -39,7 +39,7 @@
 <body><main>
   <nav aria-label="Navigasi 9Tube"><a href="/">9Tube Studio</a><a href="/batch">Batch AliExpress</a></nav>
   <h1>Video Massal Shopee · AI Studio</h1>
-  <p>Impor produk Shopee (CSV/XLS/XLSX), generate 3 adegan gambar AI fotorealistis 9:16, dan render MP4 1080×1920 (20–45 detik).</p>
+  <p>Impor produk Shopee (CSV/XLS/XLSX), analisis AI + pemeriksaan relevansi 4 adegan gambar 9:16 (80% layar), dan render MP4 1080×1920 (20–45 detik).</p>
 
   <section class="controls" aria-label="Pengaturan Batch Shopee">
     <div>
@@ -71,6 +71,13 @@
           <option value="youtube_adhella" selected>YouTube Adhella Aulya</option>
           <option value="facebook_adhella">Facebook Adhella</option>
           <option value="shopee_affiliate">Shopee Affiliate (Keranjang Kuning)</option>
+        </select>
+        <label for="style-select" style="margin-top:.55rem">Gaya Video &amp; Narasi</label>
+        <select id="style-select">
+          <option value="natural" selected>Natural (Jelas &amp; Informatif)</option>
+          <option value="cinematic">Cinematic (Elegan &amp; Tenang)</option>
+          <option value="product_review">Product Review (Fokus Fungsi &amp; Detail)</option>
+          <option value="soft_selling">Soft Selling (Halus &amp; Persuasif)</option>
         </select>
         <label for="concurrency-select" style="margin-top:.55rem">Proses Paralel Gambar AI</label>
         <select id="concurrency-select">

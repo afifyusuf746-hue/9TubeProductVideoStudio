@@ -38,8 +38,8 @@ let batch,
   userAudioFile = null;
 
 const previewUrls = new Map();
-const SCENE_KEYS = ['main', 'usage', 'lifestyle'];
-const SCENE_LABELS = { main: 'Utama', usage: 'Pakai', lifestyle: 'Harian' };
+const SCENE_KEYS = ['closeup', 'detail', 'usage', 'promo'];
+const SCENE_LABELS = { closeup: 'Close-Up', detail: 'Detail', usage: 'Pakai', promo: 'Promosi' };
 
 const message = (text) => {
   $('message').textContent = text;
@@ -55,6 +55,10 @@ function selectedPlatform() {
   return $('platform-select')?.value || 'youtube_adhella';
 }
 
+function selectedStyle() {
+  return $('style-select')?.value || 'natural';
+}
+
 function selectedConcurrency() {
   return Math.max(1, Math.min(3, Number($('concurrency-select')?.value) || 2));
 }
@@ -67,13 +71,22 @@ function story(row) {
   const platform = selectedPlatform();
 
   if (isId) {
+    const style = selectedStyle();
+    const intro =
+      style === 'cinematic'
+        ? `Temukan detail terbaik dari ${cleanTitle}.${priceText}`
+        : style === 'product_review'
+          ? `Ulasan singkat produk Shopee: ${cleanTitle}.${priceText} Perhatikan detail material dan fungsinya untuk pemakaian harian.`
+          : style === 'soft_selling'
+            ? `Sedang mencari ${cleanTitle}?${priceText} Pilihan praktis yang layak Anda cek spesifikasinya hari ini.`
+            : `Halo! Yuk lihat rekomendasi produk Shopee pilihan: ${cleanTitle}.${priceText}`;
     const cta =
       platform === 'facebook_adhella'
         ? 'Cek tautan produk resmi di kolom komentar atau caption Facebook Adhella.'
         : platform === 'shopee_affiliate'
           ? 'Klik keranjang kuning atau tautan afiliasi Shopee untuk cek varian dan stok terbaru.'
           : 'Cek tautan produk Shopee di deskripsi video YouTube Adhella Aulya sebelum membeli.';
-    return `Halo! Yuk lihat rekomendasi produk Shopee pilihan: ${cleanTitle}.${priceText} Produk ini praktis untuk kebutuhan harian dengan detail spesifikasi lengkap di halaman penjual. ${cta} Tautan ini adalah tautan afiliasi.`;
+    return `${intro} Spesifikasi lengkap dan varian resmi tersedia di halaman penjual. ${cta} Tautan ini adalah tautan afiliasi.`;
   }
 
   return `Take a look at this featured Shopee product: ${cleanTitle}.${priceText} Review the exact variant, specifications, and current price on the Shopee product page before buying. The affiliate link is in the description. I may earn a commission if you purchase through this link.`;

@@ -95,9 +95,9 @@ export async function resolveProductVisuals(row, file, cachedScenes = {}, option
     }
   }
 
-  onStage('Generate gambar AI');
+  onStage('Generate gambar AI (4 adegan)');
   const aiBundle = await generateAiProductScenes(row, cachedScenes, options);
-  const sceneOrder = ['main', 'usage', 'lifestyle'];
+  const sceneOrder = ['closeup', 'detail', 'usage', 'promo'];
   const decodedScenes = [];
 
   for (let i = 0; i < sceneOrder.length; i++) {
@@ -111,7 +111,7 @@ export async function resolveProductVisuals(row, file, cachedScenes = {}, option
         scene: key,
         label: entry.label,
         provider: entry.provider,
-        panDir: i === 0 ? 1 : i === 1 ? -1 : 0.6
+        panDir: i % 2 === 0 ? 1 : -1
       });
     } catch {
       // Skip corrupted scene
@@ -125,10 +125,10 @@ export async function resolveProductVisuals(row, file, cachedScenes = {}, option
     throw err;
   }
 
-  // Ensure at least 3 visual scenes by cycling if partial (e.g. 2/3 succeeded)
-  while (decodedScenes.length < 3) {
+  // Ensure 4 visual scenes by cycling if partial
+  while (decodedScenes.length < 4) {
     const src = decodedScenes[decodedScenes.length % decodedScenes.length];
-    decodedScenes.push({ ...src, panDir: decodedScenes.length === 1 ? -1 : 0.6 });
+    decodedScenes.push({ ...src, panDir: decodedScenes.length % 2 === 0 ? 1 : -1 });
   }
 
   onStage('Gambar AI berhasil');
@@ -239,14 +239,14 @@ function draw(ctx, scenes, imageSource, row, progress, slides, targetPlatform) {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Full-bleed vertical stage (9:16) with top/bottom dark gradient for legibility
-  const stageX = 36;
-  const stageY = 128;
-  const stageW = 1008;
-  const stageH = 1080;
+  // Large ~80% vertical visual stage (1048x1520 = 79.2% screen height)
+  const stageX = 16;
+  const stageY = 24;
+  const stageW = 1048;
+  const stageH = 1520;
 
   ctx.save();
-  drawRoundedRect(ctx, stageX, stageY, stageW, stageH, 34);
+  drawRoundedRect(ctx, stageX, stageY, stageW, stageH, 30);
   ctx.fillStyle = '#111c33';
   ctx.fill();
   ctx.clip();
@@ -263,84 +263,51 @@ function draw(ctx, scenes, imageSource, row, progress, slides, targetPlatform) {
     const blend = (localProg - (1 - fadeWindow)) / fadeWindow;
     drawSceneImage(ctx, scenes[idxA + 1], stageX, stageY, stageW, stageH, 0, blend);
   }
+
+  // Bottom gradient inside stage for clean price + CTA overlay
+  const shade = ctx.createLinearGradient(0, stageY + stageH - 280, 0, stageY + stageH);
+  shade.addColorStop(0, 'rgba(7, 13, 26, 0)');
+  shade.addColorStop(1, 'rgba(7, 13, 26, 0.88)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(stageX, stageY + stageH - 280, stageW, 280);
   ctx.restore();
 
-  // Top Header + AI Disclosure Badge
-  ctx.fillStyle = '#a6f0e1';
-  ctx.font = '700 32px sans-serif';
-  ctx.fillText('9TUBE SHOPEE STUDIO', 44, 82);
-
-  const badgeText = imageSource === 'original' ? 'Foto Asli Produk' : 'Ilustrasi AI';
-  const badgeColor = imageSource === 'original' ? '#0f766e' : '#1d4ed8';
+  // Minimal AI Disclosure Badge (top-right)
+  const badgeText = imageSource === 'original' ? 'Foto Asli' : 'Ilustrasi AI';
+  const badgeColor = imageSource === 'original' ? 'rgba(15, 118, 110, 0.92)' : 'rgba(29, 78, 216, 0.92)';
   ctx.save();
-  drawRoundedRect(ctx, w - 310, 44, 266, 54, 27);
+  drawRoundedRect(ctx, w - 230, 44, 190, 46, 23);
   ctx.fillStyle = badgeColor;
   ctx.fill();
   ctx.fillStyle = '#ffffff';
-  ctx.font = '700 25px sans-serif';
+  ctx.font = '700 22px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(badgeText, w - 177, 80);
+  ctx.fillText(badgeText, w - 135, 75);
   ctx.restore();
 
-  // Scene indicator pill inside stage
-  const activeScene = scenes[idxA];
-  if (activeScene?.label) {
-    ctx.save();
-    drawRoundedRect(ctx, 58, 152, 420, 48, 24);
-    ctx.fillStyle = 'rgba(11, 16, 32, 0.78)';
-    ctx.fill();
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '600 22px sans-serif';
-    ctx.fillText(activeScene.label, 80, 184, 380);
-    ctx.restore();
-  }
-
-  // Slide Card (5 slides across duration)
-  const slideIdx = Math.min(slides.length - 1, Math.floor(progress * slides.length));
-  const slide = slides[slideIdx] || slides[0];
-
-  ctx.save();
-  drawRoundedRect(ctx, 44, 1236, 992, 224, 26);
-  ctx.fillStyle = 'rgba(20, 32, 56, 0.94)';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(166, 240, 225, 0.35)';
-  ctx.stroke();
-
+  // Price & Platform CTA overlaid cleanly at bottom of 80% visual stage
   ctx.fillStyle = '#a6f0e1';
-  ctx.font = '700 25px sans-serif';
-  ctx.fillText(slide.label, 76, 1286);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '700 36px sans-serif';
-  linesFor(ctx, slide.text, 928, 3).forEach((line, i) => {
-    ctx.fillText(line, 76, 1340 + i * 46, 928);
-  });
-  ctx.restore();
-
-  // Price & Platform CTA
-  ctx.fillStyle = '#a6f0e1';
-  ctx.font = '700 42px sans-serif';
-  ctx.fillText(row?.price ? `Harga: ${row.price}` : 'Cek Harga Promo di Shopee', 48, 1524, 984);
+  ctx.font = '700 38px sans-serif';
+  ctx.fillText(row?.price ? `Harga: ${row.price}` : 'Cek Promo Shopee', 48, 1412, 984);
 
   const ctaLabel =
     targetPlatform === 'facebook_adhella'
-      ? 'Lihat link produk di Facebook Adhella'
+      ? 'Cek tautan afiliasi di Facebook Adhella'
       : targetPlatform === 'shopee_affiliate'
-        ? 'Cek produk di keranjang kuning'
-        : 'Cek link produk di deskripsi YouTube Adhella';
+        ? 'Cek produk di keranjang kuning Shopee'
+        : 'Cek tautan afiliasi di deskripsi YouTube Adhella';
 
   ctx.save();
-  drawRoundedRect(ctx, 44, 1554, 992, 86, 20);
+  drawRoundedRect(ctx, 44, 1438, 992, 76, 18);
   ctx.fillStyle = '#f59e0b';
   ctx.fill();
   ctx.fillStyle = '#0f172a';
-  ctx.font = '800 32px sans-serif';
+  ctx.font = '800 30px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(ctaLabel, 540, 1608, 940);
+  ctx.fillText(ctaLabel, 540, 1487, 940);
   ctx.restore();
 
-  // Subtitle from narrationText
+  // Subtitle from narrationText (bottom 20% area)
   const subText = String(row?.narrationText || '').trim();
   if (subText) {
     const words = subText.split(/\s+/);
@@ -349,19 +316,25 @@ function draw(ctx, scenes, imageSource, row, progress, slides, targetPlatform) {
     const chunk = chunks[Math.min(chunks.length - 1, Math.floor(progress * chunks.length))] || '';
     if (chunk) {
       ctx.save();
-      drawRoundedRect(ctx, 44, 1672, 992, 154, 22);
-      ctx.fillStyle = 'rgba(11, 16, 32, 0.92)';
+      drawRoundedRect(ctx, 36, 1578, 1008, 168, 22);
+      ctx.fillStyle = 'rgba(11, 16, 32, 0.94)';
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 33px sans-serif';
+      ctx.font = '700 35px sans-serif';
       ctx.textAlign = 'center';
-      linesFor(ctx, chunk, 928, 2).forEach((l, i) => ctx.fillText(l, 540, 1736 + i * 46, 928));
+      linesFor(ctx, chunk, 940, 2).forEach((l, i) => ctx.fillText(l, 540, 1648 + i * 48, 940));
       ctx.restore();
     }
   }
 
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '500 22px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Tautan afiliasi resmi · Harga & stok mengikuti halaman penjual', 540, 1838, 980);
+  ctx.textAlign = 'left';
+
   ctx.fillStyle = '#a6f0e1';
-  ctx.fillRect(0, h - 12, w * progress, 12);
+  ctx.fillRect(0, h - 10, w * progress, 10);
 }
 
 export function mp4Type() {

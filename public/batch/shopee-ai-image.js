@@ -46,7 +46,7 @@ function categoryBackground(category) {
 }
 
 export function buildAiImagePrompt(title, options = {}) {
-  const scene = options.scene || 'main';
+  const scene = options.scene || 'closeup';
   const cleanName = cleanProductName(title) || 'Shopee Product';
   const category = detectProductCategory(cleanName, options.category);
   const bg = categoryBackground(category);
@@ -54,14 +54,17 @@ export function buildAiImagePrompt(title, options = {}) {
     ? ` Key context: ${cleanProductName(options.description).slice(0, 120)}.`
     : '';
   const safety =
-    'Photorealistic commercial product photography, high resolution, professional studio lighting, vertical 9:16 portrait framing, no text, no watermark, no fake brand logos.';
+    'Photorealistic commercial product photography, high resolution, professional studio lighting, vertical 9:16 portrait framing, no car crashes, no damaged vehicles, no military personnel, no text, no watermark, no fake brand logos.';
 
+  if (scene === 'detail') {
+    return `Macro detail commercial product photograph highlighting material texture, stitching, or structural build of ${cleanName}, sharp focus, ${bg}.${descHint} ${safety}`;
+  }
   if (scene === 'usage') {
     if (category === 'automotive') {
-      return `Photorealistic demonstration photo showing ${cleanName} being installed or used on a clean car, practical automotive usage scene, ${bg}.${descHint} ${safety}`;
+      return `Clean practical demonstration photo showing ${cleanName} neatly installed on a clean modern car windshield, ${bg}.${descHint} ${safety}`;
     }
     if (category === 'fashion') {
-      return `Photorealistic fashion lookbook photo showing a model wearing or carrying ${cleanName} naturally, full vertical 9:16 framing, flattering lighting, ${bg}.${descHint} ${safety}`;
+      return `Photorealistic fashion lookbook photo showing a model wearing or carrying ${cleanName} naturally, full vertical 9:16 framing, ${bg}.${descHint} ${safety}`;
     }
     if (category === 'kitchen') {
       return `Photorealistic cooking or kitchen preparation scene showing ${cleanName} in practical use on a clean countertop, ${bg}.${descHint} ${safety}`;
@@ -72,47 +75,25 @@ export function buildAiImagePrompt(title, options = {}) {
     if (category === 'electronics') {
       return `Photorealistic tech lifestyle photo showing ${cleanName} in active use on a neat modern workspace, ${bg}.${descHint} ${safety}`;
     }
-    return `Photorealistic practical demonstration photo showing ${cleanName} in real everyday use, clear subject focus, ${bg}.${descHint} ${safety}`;
+    return `Photorealistic practical demonstration photo showing ${cleanName} in clean everyday use, clear subject focus, ${bg}.${descHint} ${safety}`;
   }
-
-  if (scene === 'lifestyle') {
-    return `Photorealistic everyday lifestyle photograph featuring ${cleanName} in a realistic Southeast Asian modern home or daily environment, natural daylight, appealing composition, ${bg}.${descHint} ${safety}`;
+  if (scene === 'promo') {
+    return `Attractive commercial promotional hero photograph of ${cleanName}, rim lighting, e-commerce catalog style, balanced vertical 9:16 composition, ${bg}.${descHint} ${safety}`;
   }
-
-  // Main product shot
-  const lower = cleanName.toLowerCase();
-  if (lower.includes('wiper') && lower.includes('mobil') && (lower.includes('quad') || lower.includes('4 lapis'))) {
-    return `Create a realistic promotional product image for a universal car windshield wiper set with four-layer rubber blades, left and right set, including bonus items. Show the wiper products clearly, automotive e-commerce style, ${bg}, practical and trustworthy.${descHint} ${safety}`;
-  }
-  if (category === 'automotive') {
-    return `Create a realistic promotional image for an automotive product: ${cleanName}. Show the item clearly, ${bg}, practical demonstration style, attractive e-commerce advertising image.${descHint} ${safety}`;
-  }
-  if (category === 'fashion') {
-    return `Create a stylish promotional image for ${cleanName}, suitable for e-commerce short video, clean fashion catalog style, appealing composition, ${bg}.${descHint} ${safety}`;
-  }
-  return `Create a clean, realistic product promotional image for ${cleanName}. Show the product clearly as the main subject, commercial e-commerce style, sharp focus, neat lighting, appealing composition, ${bg}.${descHint} ${safety}`;
+  return `Extreme close-up commercial product photograph of ${cleanName} as the sole hero subject, crisp focus, ${bg}.${descHint} ${safety}`;
 }
 
-export function buildThreeScenePrompts(row) {
+export function buildFourScenePrompts(row) {
   const opts = { category: row?.category || '', description: row?.description || '' };
   return [
-    {
-      scene: 'main',
-      label: 'Adegan 1 · Gambar Utama Produk',
-      prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'main' })
-    },
-    {
-      scene: 'usage',
-      label: 'Adegan 2 · Ilustrasi Penggunaan',
-      prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'usage' })
-    },
-    {
-      scene: 'lifestyle',
-      label: 'Adegan 3 · Konteks Sehari-hari',
-      prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'lifestyle' })
-    }
+    { scene: 'closeup', label: 'Close-Up Produk', prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'closeup' }) },
+    { scene: 'detail', label: 'Detail Material', prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'detail' }) },
+    { scene: 'usage', label: 'Ilustrasi Penggunaan', prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'usage' }) },
+    { scene: 'promo', label: 'Foto Promosi', prompt: buildAiImagePrompt(row?.title, { ...opts, scene: 'promo' }) },
   ];
 }
+
+export const buildThreeScenePrompts = buildFourScenePrompts;
 
 let customHook = null;
 
@@ -328,7 +309,7 @@ export async function generateAiProductScenes(row, existingScenes = {}, options 
 
   const generatedList = specs.map((s) => results[s.scene]).filter(Boolean);
   return {
-    ok: generatedList.length === 3,
+    ok: generatedList.length === 4,
     partialCount: generatedList.length,
     category,
     scenes: results,
