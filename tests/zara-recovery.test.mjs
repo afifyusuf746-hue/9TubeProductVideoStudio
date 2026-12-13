@@ -16,10 +16,11 @@ const calls=[];
 const config={used:20,limit:20,connected:true,ticket:true,mode:'ok',channel:'UCnouNQf2q1xneGj70ensy-Q'};
 const emit=(data,origin=office,source=popup)=>pending.message({data,origin,source});
 const popup={closed:false,postMessage(m,origin){
-  assert.equal(origin,office);assert.equal(m.type,'zara-authorize');
+  assert.equal(origin,office);if(m.type==='zara-ping')return;assert.equal(m.type,'zara-authorize');
   calls.push('ticket');queueMicrotask(()=>emit({type:'zara-ticket',id:m.id,data:config.ticket?{ticket:'fixture'}:null}));
 }};
 globalThis.window={open:()=>popup,addEventListener(k,fn){pending[k]=fn}};
+globalThis.confirm=()=>true;
 Object.defineProperty(navigator,'locks',{value:{request:async(k,opts,fn)=>fn({})}});
 const items=Array.from({length:59},(_,i)=>({title:'Test video '+i,link:'https://example.org/'+i,status:'done',
   zara:{state:'retry',note:'Klik Hubungkan NEXORA dan izinkan sesi terlebih dahulu.'}}));
@@ -67,7 +68,7 @@ const run=async(expected,actions=[])=>{
   assert.match(el('delivery-status').textContent,expected);
   assert.deepEqual(calls,actions);
 };
-const connect=async()=>{popup.closed=false;el('zara-connect').click();emit({type:'zara-connected'});await tick()};
+const connect=async()=>{popup.closed=false;el('zara-connect').click();emit({type:'zara-connected',expiresAt:Date.now()+7200000});await tick()};
 test('restore 59 local files, private default',()=>{
   assert.match(el('storage-info').textContent,/59 video/);
   assert.doesNotMatch(html,/id="zara-schedule"[^>]*checked/);
@@ -142,4 +143,25 @@ test('missing asset fails QC before any ticket',async()=>{
   const original=store.videos.get(3);
   store.videos.delete(3);
   try {await run(/MP4 tidak ditemukan/)} finally {store.videos.set(3,original)}
+});
+
+test('schedule consent survives failed run and ZIP, but cannot schedule on legacy server',async()=>{
+  await connect(); config.ticket=true;config.used=0;
+  el('zara-schedule').checked=true;
+  await el('zara-schedule').onchange();
+  assert.equal(store.config.get('batch').publicationConsent.approved,true);
+  assert.equal(el('zara-schedule').checked,true);
+  await run(/slot permanen/);
+  assert.equal(el('zara-schedule').checked,true);
+  el('zara-channel').value='adhella';el('zara-channel').onchange();
+  assert.equal(el('zara-schedule').checked,false);
+  el('zara-channel').value='auto';el('zara-channel').onchange();
+  assert.equal(el('zara-schedule').checked,true);
+  el('zara-schedule').checked=false;await el('zara-schedule').onchange();
+  assert.equal(store.config.get('batch').publicationConsent,null);
+});
+test('expired grant cannot authorize another upload',async()=>{
+  el('zara-connect').click();
+  emit({type:'zara-connected',expiresAt:Date.now()-1000});
+  await run(/Hubungkan NEXORA/);
 });

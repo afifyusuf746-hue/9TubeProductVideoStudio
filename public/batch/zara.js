@@ -35,11 +35,12 @@ export const CHANNELS = {
 };
 
 const pending = new Map();
-let popup, connected = false;
+let popup, connected = false, grantUntil = 0;
+const validGrant = () => connected && Number.isFinite(grantUntil) && Date.now() < grantUntil;
 let channelStates = {};
 let revision = 0;
 const by = id => document.getElementById(id);
-export function isConnected() { return !!(connected && popup && !popup.closed); }
+export function isConnected() { return !!(validGrant() && popup && !popup.closed); }
 export function selectedChannelMode() { return by('zara-channel')?.value || 'auto'; }
 
 export const needsSession = 'Klik Hubungkan NEXORA dan izinkan sesi terlebih dahulu.';
@@ -59,6 +60,7 @@ export function resolveTargetChannel(row, mode = selectedChannelMode()) {
   if (![state.dailyLimit, state.todayUploaded].every(n => Number.isSafeInteger(n) && n >= 0))
     throw Error('Kuota belum dapat dipastikan. Periksa TubeBot.');
   return {...ch, channelId: state.youtubeChannelId,
+    durableScheduling: state.durableScheduling === true,
     available: Math.max(0, state.dailyLimit - state.todayUploaded)};
 }
 
@@ -103,7 +105,7 @@ function showConnection() {
   }
 }
 function disconnect(message = needsSession) {
-  connected = false;
+  connected = false; grantUntil = 0;
   for (const waiter of pending.values()) waiter.reject(Error(message));
   pending.clear();
   showConnection();
@@ -121,7 +123,8 @@ export function setupZara(onChange = () => {}) {
   const btn = by('zara-refresh-channels');
   if (btn) btn.onclick = () => refreshChannelsStatus();
   function checkPopup() {
-    if (connected && !isConnected()) disconnect();
+    if (connected && !isConnected()) { disconnect('Izin sesi berakhir. Hubungkan NEXORA kembali.'); return; }
+    if (isConnected()) popup.postMessage({type:'zara-ping'}, office);
   }
   window.addEventListener('focus', checkPopup);
   document.addEventListener('visibilitychange', checkPopup);
@@ -129,10 +132,12 @@ export function setupZara(onChange = () => {}) {
     if (!popup || popup.closed || e.origin !== office || e.source !== popup) return;
     if (e.data?.type === 'zara-disconnected') { disconnect(); return; }
     if (e.data?.type === 'zara-connected') {
+      if (!Number.isFinite(e.data.expiresAt) || e.data.expiresAt <= Date.now()) { disconnect(); return; }
+      const wasConnected = isConnected();
       connected = true;
+      grantUntil = e.data.expiresAt;
       showConnection();
-      onChange();
-      refreshChannelsStatus();
+      if (!wasConnected) { onChange(); refreshChannelsStatus(); }
       return;
     }
     if (e.data?.type !== 'zara-ticket') return;
@@ -206,6 +211,10 @@ export async function deliver(row, blob, progress, options = {}) {
   if (!isConnected()) { disconnect(); throw Error(needsSession); }
   if (!await refreshChannelsStatus()) throw Error('Tidak dapat memeriksa kuota. Tekan Cek Status Channel.');
   const target = resolveTargetChannel(row, options.mode);
+  // Older TubeBot builds calculate slots per request and may double-book. Never
+  // silently upload private when the operator requested an actual schedule.
+  if (options.schedulePublish && !target.durableScheduling)
+    throw Error('Penjadwalan ditahan: TubeBot belum mengonfirmasi slot permanen. Pilih privat atau tunggu perbaikan server.');
   // Limit each run as well if TubeBot returns a stale counter.
   const budget = options.budget || new Map();
   const left = Math.min(target.available, budget.get(target.channelId) ?? Infinity);

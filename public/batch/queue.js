@@ -131,6 +131,7 @@ async function restore() {
   // Legacy narration flags must never invalidate existing MP4s or trigger a re-render.
   if (batch && !batch.narration) batch.narration = 'ai-en';
   batch?.items.forEach(x => { if (x.status === 'running') x.status = 'ready'; });
+  restoreSchedulePreference();
   display();
 }
 async function exclusive(action) {
@@ -153,7 +154,6 @@ async function exclusive(action) {
   } catch (err) { problem = err.message; }
   finally {
     busy = false;
-    if ($('zara-schedule').checked) $('zara-schedule').checked = false;
     await restore();
     if (problem) $('delivery-status').textContent = 'Dihentikan: ' + problem;
   }
@@ -258,6 +258,12 @@ async function waitIfPaused() {
   }
 }
 
+// A preference is scoped to the exact batch and selected target. It never starts uploads.
+function restoreSchedulePreference() {
+  const consent = batch?.publicationConsent;
+  $('zara-schedule').checked = Boolean(consent?.version === 1 && consent.batchId === batch.id &&
+    consent.mode === selectedChannelMode() && consent.approved === true);
+}
 function optionsForRun() {
   return {mode:selectedChannelMode(), budget:new Map(), schedulePublish:$('zara-schedule').checked};
 }
@@ -367,9 +373,21 @@ $('start').onclick = () => {
   }).finally(() => ctx.close());
 };
 $('zara-schedule').checked = false;
-$('zara-schedule').onchange = () => {
-  if ($('zara-schedule').checked && !confirm('Izinkan penjadwalan publikasi ke YouTube untuk pengiriman berikutnya?')) $('zara-schedule').checked = false;
-  display();
+$('zara-channel').onchange = () => { restoreSchedulePreference(); display(); };
+$('zara-schedule').onchange = async () => {
+  const wanted = $('zara-schedule').checked;
+  const mode = selectedChannelMode();
+  if (wanted && (!batch || !confirm('Simpan persetujuan jadwal 06:00, 09:00, 23:00 WIB (maks. 3 per hari per channel) untuk batch dan target ini? Tidak ada pengiriman otomatis hanya karena pengaturan disimpan.'))) {
+    restoreSchedulePreference(); display(); return;
+  }
+  await exclusive(async () => {
+    if (!batch) return;
+    batch.publicationConsent = wanted ? {version:1, batchId:batch.id, mode, approved:true} : null;
+    await write(['config'], tx => tx.objectStore('config').put(batch,'batch'));
+    $('delivery-status').textContent = wanted
+      ? 'Izin jadwal disimpan untuk batch dan target ini. Pengiriman tetap perlu dimulai.'
+      : 'Izin jadwal dicabut untuk pengiriman berikutnya. Jadwal yang sudah diterima YouTube tidak dibatalkan.';
+  });
 };
 await restore();
 await updateStorageInfo();
