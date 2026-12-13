@@ -6,7 +6,7 @@ import {
 } from './shopee-ai-image.js';
 import { illustrationFor, mp4Type, renderProduct } from './shopee-render.js';
 import { createZipBlob } from './zip.js';
-import { deliver, isConnected, setupZara } from './zara.js';
+import { canSend, deliver, isConnected, setupZara } from './zara.js';
 
 const $ = (id) => document.getElementById(id);
 const request = (operation) =>
@@ -739,7 +739,7 @@ $('zara-send-all').onclick = async () => {
     return;
   }
   const doneIndices = batch.items
-    .map((r, idx) => (r.status === 'done' && r.zara?.state !== 'verified' ? idx : -1))
+    .map((r, idx) => (canSend(r) ? idx : -1))
     .filter((idx) => idx >= 0)
     .slice(0, 5);
   if (!doneIndices.length) {
@@ -749,6 +749,7 @@ $('zara-send-all').onclick = async () => {
   const btn = $('zara-send-all');
   btn.disabled = true;
   const uploaded = [];
+  const budget = new Map();
   try {
     for (const idx of doneIndices) {
       const row = batch.items[idx];
@@ -766,11 +767,16 @@ $('zara-send-all').onclick = async () => {
         payloadRow,
         blob,
         (note) => { $('zara-status').textContent = `[${row.title.slice(0, 30)}] ${note}`; },
-        { schedulePublish: false }
+        { schedulePublish: false, budget, mode:'nexora_finds_usa', beforeSend: async () => {
+          row.zara = {state:'review'};
+          await ensureBatch();
+        }}
       );
-      row.zara = { state: outcome.state, videoId: outcome.videoId, channelId: outcome.channelId };
-      if (outcome.videoId) uploaded.push(`https://youtu.be/${outcome.videoId}`);
+      const ok = outcome.state === 'verified' && /^[\w-]{11}$/.test(outcome.videoId || '');
+      row.zara = { state: ok ? 'verified' : 'review', videoId: outcome.videoId, channelId: outcome.channelId };
       await ensureBatch();
+      if (!ok) throw Error('Belum terverifikasi. Periksa riwayat Zara sebelum mencoba lagi.');
+      uploaded.push(`https://youtu.be/${outcome.videoId}`);
     }
     $('zara-status').textContent = uploaded.length
       ? `Berhasil unggah ${uploaded.length} video ke Andy Prabowo (UCnouNQf2q1xneGj70ensy-Q): ${uploaded.join(', ')}`
