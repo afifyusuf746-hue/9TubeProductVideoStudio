@@ -1,6 +1,7 @@
-import {setupZara, deliver, CHANNELS, selectedChannelMode} from './zara.js';
+import {setupZara, deliver, canSend, isConnected, needsSession, selectedChannelMode} from './zara.js';
 import { mp4Type, renderProduct } from './render.js';
-import { descriptionPanel, productFilename } from './description.js';
+import { createZipBlob } from './zip.js';
+import { descriptionPanel, productFilename, productDescription } from './description.js';
 const $ = id => document.getElementById(id);
 const req = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -34,29 +35,36 @@ async function updateStorageInfo() {
     }
   }
   const mb = (totalBytes / (1024 * 1024)).toFixed(1);
-  el.textContent = `Aset MP4 di IndexedDB: ${count} video (${mb} MB / batas gratis Supabase Storage 1.024 MB).`;
+  el.textContent = `MP4 di browser ini: ${count} video (${mb} MiB). Simpan salinan sebelum mengganti Excel.`;
 }
 
 function display() {
   const displayedBatchId = batch?.id;
   const rows = batch?.items || [];
   const done = rows.filter(x => x.status === 'done').length, failed = rows.filter(x => x.status === 'failed').length;
-  const pendingUpload = rows.filter(x => x.status === 'done' && x.zara?.state !== 'verified').length;
+  const pendingUpload = rows.filter(canSend).length;
+  const verified = rows.filter(r => r.status === 'done' && r.zara?.state === 'verified').length;
+  const review = done - pendingUpload - verified;
+  for (const i of selectedIndices) if (!canSend(rows[i])) selectedIndices.delete(i);
+  for (const id of ['zara-channel','zara-schedule','zara-auto','zara-connect','zara-refresh-channels']) {
+    $(id).disabled = busy || (id === 'zara-auto' && !isConnected());
+  };
   $('start').disabled = busy || !rows.length || done === rows.length;
   $('excel').disabled = busy;
+  $('backup').disabled = busy;
   if ($('zara-send-all')) $('zara-send-all').disabled = busy || !pendingUpload;
   if ($('zara-send-selected')) $('zara-send-selected').disabled = busy || !selectedIndices.size;
-  if ($('zara-retry-failed')) $('zara-retry-failed').disabled = busy || (!failed && !rows.some(x => x.zara?.state === 'retry' || x.zara?.state === 'review'));
+  if ($('zara-retry-failed')) $('zara-retry-failed').disabled = busy || !rows.some(x => canSend(x) && x.zara?.state === 'retry');
   if ($('auto-pause')) $('auto-pause').disabled = !busy || paused;
   if ($('auto-resume')) $('auto-resume').disabled = !busy || !paused;
   if ($('auto-stop')) $('auto-stop').disabled = !busy;
-  $('start').textContent = busy ? (paused ? 'Automation Dijeda…' : 'Sedang memproses…') : failed ? 'Proses ulang produk yang belum selesai' : 'Start Automation (Render & Upload)';
-  describe(batch ? batch.name + ' · ' + done + '/' + rows.length + ' video selesai · ' + pendingUpload + ' siap upload · ' + failed + ' gagal' : 'Pilih file Excel untuk memulai.');
+  $('start').textContent = busy ? (paused ? 'Automation Dijeda…' : 'Sedang memproses…') : failed ? 'Proses ulang produk yang belum selesai' : 'Mulai render';
+  describe(batch ? batch.name + ' · ' + done + '/' + rows.length + ' video selesai · ' + pendingUpload + ' belum dikirim · ' + verified + ' terverifikasi · ' + review + ' perlu diperiksa · ' + failed + ' gagal render' : 'Pilih file Excel untuk memulai.');
   $('rows').replaceChildren(...rows.map((r, i) => {
     const li = document.createElement('li'), title = document.createElement('strong'), detail = document.createElement('small');
-    if (r.status === 'done' && r.zara?.state !== 'verified') {
+    if (canSend(r)) {
       const cb = document.createElement('input');
-      cb.type = 'checkbox';
+      cb.type = 'checkbox'; cb.disabled = busy;
       cb.checked = selectedIndices.has(i);
       cb.style.marginRight = '.45rem';
       cb.onchange = () => { if (cb.checked) selectedIndices.add(i); else selectedIndices.delete(i); if ($('zara-send-selected')) $('zara-send-selected').disabled = busy || !selectedIndices.size; };
@@ -91,15 +99,15 @@ function display() {
     if (r.status === 'done') {
       const actions = document.createElement('div');
       actions.style.gridColumn = '1 / -1';
-      if (r.zara?.state === 'verified') {
+      if (r.zara?.state === 'verified' && /^[\w-]{11}$/.test(r.zara.videoId || '')) {
         const video = document.createElement('a');
         video.href = 'https://youtu.be/' + encodeURIComponent(r.zara.videoId);
-        video.textContent = 'Buka video YouTube privat';
+        video.textContent = 'Buka video YouTube';
         actions.append(video);
       } else {
         const send = document.createElement('button');
-        send.type = 'button'; send.disabled = busy || r.zara?.state === 'review';
-        send.textContent = r.zara ? 'Periksa / lanjutkan unggahan privat' : 'Kirim privat ke Zara';
+        send.type = 'button'; send.disabled = busy || !canSend(r);
+        send.textContent = !canSend(r) ? 'Periksa riwayat Zara' : $('zara-schedule').checked ? 'Kirim dan jadwalkan' : 'Kirim privat ke Zara';
         send.onclick = () => exclusive(async () => {
           const current = batch?.items[i];
           if (current?.status !== 'done' || current.title !== r.title || current.link !== r.link || batch.id !== displayedBatchId) throw Error('Antrean sudah berubah. Muat ulang halaman.');
@@ -109,7 +117,9 @@ function display() {
       }
       if (r.zara?.note) {
         const note = document.createElement('small'); note.style.display = 'block';
-        note.textContent = r.zara.note; actions.append(note);
+        note.textContent = r.zara.note === needsSession && isConnected()
+          ? 'Izin sesi kini aktif. Video ini belum dikirim.'
+          : (r.zara.state === 'retry' ? 'Percobaan terakhir: ' : '') + r.zara.note; actions.append(note);
       }
       li.append(actions);
     }
@@ -118,29 +128,61 @@ function display() {
 }
 async function restore() {
   batch = await read('config','batch');
-  if (batch && batch.narration !== 'ai-en') {
-    for (const row of batch.items) {
-      row.hasPrevious = row.status === 'done';
-      row.status = 'ready';
-    }
-    batch.narration = 'ai-en';
-  }
+  // Legacy narration flags must never invalidate existing MP4s or trigger a re-render.
+  if (batch && !batch.narration) batch.narration = 'ai-en';
   batch?.items.forEach(x => { if (x.status === 'running') x.status = 'ready'; });
   display();
 }
 async function exclusive(action) {
   if (busy) return;
+  const expected = batch?.id;
+  $('delivery-status').textContent = '';
   busy = true; display();
   let problem;
   try {
     if (!navigator.locks) throw Error('Gunakan Chrome atau Edge terbaru melalui HTTPS.');
     await navigator.locks.request('9tube-excel-run', {ifAvailable:true}, async lock => {
       if (!lock) throw Error('Antrean sedang dipakai di tab lain.');
-      await restore(); await action();
+      await restore();
+      if (batch?.id !== expected) {
+        selectedIndices.clear();
+        throw Error('Antrean sudah berubah di tab lain. Periksa kembali pilihan video.');
+      }
+      await action();
     });
   } catch (err) { problem = err.message; }
-  finally { busy = false; await restore(); if (problem) describe(problem); }
+  finally {
+    busy = false;
+    if ($('zara-schedule').checked) $('zara-schedule').checked = false;
+    await restore();
+    if (problem) $('delivery-status').textContent = 'Dihentikan: ' + problem;
+  }
 }
+// Small batches keep memory bounded on phones. Do not transmit the files.
+$('backup').onclick = () => exclusive(async () => {
+  const entries = [];
+  let bytes = 0;
+  for (const i of [...selectedIndices].sort((a,b) => a-b)) {
+    const row = batch.items[i];
+    const blob = await read('videos', i);
+    if (!blob?.size) throw Error('MP4 tidak ditemukan untuk video ' + (i + 1));
+    bytes += blob.size;
+    if (bytes > 80 * 1024 * 1024) throw Error('Pilih lebih sedikit video untuk ZIP (maks. 80 MiB).');
+    const name = productFilename(row,i);
+    entries.push({name:name+'.mp4',blob}, {name:name+'.txt',blob:new Blob([
+      (row.seoTitle || row.title) + '\n\n' + productDescription(row)
+    ])});
+  }
+  if (!entries.length) throw Error('Centang video untuk dicadangkan.');
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(await createZipBlob(entries));
+  link.href = url;
+  link.download = '9Tube-' + Date.now() + '.zip';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  $('delivery-status').textContent = 'Periksa ZIP di Unduhan. Tidak ada video yang dikirim.';
+});
+
 $('excel').onchange = e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   exclusive(async () => {
@@ -149,10 +191,10 @@ $('excel').onchange = e => {
     const res = await fetch('/api/import-products', {method:'POST', body:file, signal:AbortSignal.timeout(45000)});
     const data = await res.json();
     if (!res.ok || !Array.isArray(data.products)) throw Error(data.error || 'Gagal membaca Excel.');
-    if (batch && !confirm('Ganti antrean? Semua MP4 lama di browser ini akan dihapus.')) return;
+    if (batch && !confirm('Ganti antrean? Semua MP4 lama di browser ini akan dihapus. Pastikan cadangan sudah tersimpan.')) return;
     const next = {id:crypto.randomUUID(), name:file.name, narration:'ai-en', items:data.products.map(p => ({...p, status:'ready'}))};
     await write(['config','videos'], tx => { tx.objectStore('config').put(next,'batch'); tx.objectStore('videos').clear(); });
-    downloads.forEach(url => URL.revokeObjectURL(url)); downloads.clear(); expanded.clear(); $('zara-auto').checked = false;
+    downloads.forEach(url => URL.revokeObjectURL(url)); downloads.clear(); expanded.clear(); selectedIndices.clear(); $('zara-schedule').checked = false; await restore(); await updateStorageInfo(); $('zara-auto').checked = false;
   });
 };
 async function postJson(path, body, timeout) {
@@ -216,53 +258,72 @@ async function waitIfPaused() {
   }
 }
 
-async function deliverRow(row, index, slotIndex = 0) {
-  const progress = note => { row.zara = {state:'pending',note}; display(); };
+function optionsForRun() {
+  return {mode:selectedChannelMode(), budget:new Map(), schedulePublish:$('zara-schedule').checked};
+}
+
+async function deliverRow(row, index, run = optionsForRun(), slotIndex = 0) {
+  if (!canSend(row)) throw Error('Video ini perlu diperiksa di riwayat Zara, bukan dikirim ulang.');
+  const progress = note => { $('delivery-status').textContent = 'Video ' + (index + 1) + ': ' + note; };
+  progress('Memeriksa sesi, channel, dan kuota…');
+  let out;
   try {
-    progress('Memeriksa QC & izin NEXORA…');
-    const schedulePublish = Boolean($('zara-schedule')?.checked);
-    const outcome = await deliver(row, await read('videos',index), progress, { schedulePublish, slotIndex });
-    row.zara = {
-      state: outcome.state,
-      videoId: outcome.videoId,
-      channelId: outcome.channelId,
-      channelName: outcome.channelName,
-      publishAt: outcome.publishAt || null,
-      note: outcome.note || (outcome.publishAt ? `Terjadwal Publish: ${new Date(outcome.publishAt).toLocaleString('id-ID')}` : outcome.state === 'uploading' ? 'Sedang diproses. Periksa lagi sebentar.' : '')
+    const beforeSend = async () => {
+      row.zara = {state:'review',note:'Pengiriman dimulai. Periksa riwayat Zara jika proses terputus.'};
+      await write(['config'], tx => tx.objectStore('config').put(batch,'batch'));
     };
-  } catch (error) { row.zara = {state:'retry',note:error.message}; }
+    out = await deliver(row, await read('videos',index), progress, {...run, slotIndex, beforeSend});
+  } catch (err) {
+    throw Error('Video ' + (index + 1) + ' — ' + err.message);
+  }
+  const ok = out.state === 'verified' && /^[\w-]{11}$/.test(out.videoId || '');
+  row.zara = {
+    state: ok ? 'verified' : 'review',
+    videoId: out.videoId,
+    channelId: out.channelId,
+    channelName: out.channelName,
+    publishAt: out.publishAt || null,
+    note: ok ? (out.publishAt ? 'Terjadwal: ' + new Date(out.publishAt).toLocaleString('id-ID') : '')
+      : (out.note || 'Belum terverifikasi. Periksa riwayat Zara dan YouTube Studio.')
+  };
   await write(['config'], tx => tx.objectStore('config').put(batch,'batch'));
+  selectedIndices.delete(index);
   display();
+  if (!ok) throw Error(row.zara.note);
+  progress('ID YouTube terverifikasi.');
 }
 
 async function deliverBatchIndices(indices) {
   stopRequested = false;
   paused = false;
   let slotIndex = 0;
+  const run = optionsForRun();
   for (const i of indices) {
     if (stopRequested) break;
     await waitIfPaused();
     if (stopRequested) break;
     const row = batch?.items?.[i];
-    if (!row || row.status !== 'done' || row.zara?.state === 'verified') continue;
-    await deliverRow(row, i, slotIndex++);
-    selectedIndices.delete(i);
+    if (!canSend(row)) continue;
+    await deliverRow(row, i, run, slotIndex++);
   }
 }
 
-setupZara();
+setupZara(() => {
+  $('delivery-status').textContent = 'Izin sesi diterima. Belum ada pengiriman baru.';
+  display();
+});
 if ($('auto-pause')) $('auto-pause').onclick = () => { paused = true; display(); };
 if ($('auto-resume')) $('auto-resume').onclick = () => { paused = false; display(); };
 if ($('auto-stop')) $('auto-stop').onclick = () => { stopRequested = true; paused = false; describe('Automation dihentikan oleh CEO.'); display(); };
 if ($('zara-send-all')) $('zara-send-all').onclick = () => exclusive(async () => {
-  const indices = (batch?.items || []).map((r, i) => (r.status === 'done' && r.zara?.state !== 'verified' ? i : -1)).filter(i => i >= 0);
+  const indices = (batch?.items || []).map((r, i) => (canSend(r) ? i : -1)).filter(i => i >= 0);
   await deliverBatchIndices(indices);
 });
 if ($('zara-send-selected')) $('zara-send-selected').onclick = () => exclusive(async () => {
   await deliverBatchIndices([...selectedIndices].sort((a, b) => a - b));
 });
 if ($('zara-retry-failed')) $('zara-retry-failed').onclick = () => exclusive(async () => {
-  const indices = (batch?.items || []).map((r, i) => (r.status === 'done' && ['retry', 'review'].includes(r.zara?.state) ? i : -1)).filter(i => i >= 0);
+  const indices = (batch?.items || []).map((r, i) => (canSend(r) && r.zara?.state === 'retry' ? i : -1)).filter(i => i >= 0);
   await deliverBatchIndices(indices);
 });
 $('start').onclick = () => {
@@ -274,6 +335,7 @@ $('start').onclick = () => {
     await active; const mime = mp4Type();
     if (!mime) throw Error('Perekaman MP4 tidak tersedia. Gunakan Chrome atau Edge terbaru.');
     let slotIndex = 0;
+    const run = optionsForRun();
     for (const [i,row] of batch.items.entries()) {
       if (stopRequested) break;
       await waitIfPaused();
@@ -293,11 +355,21 @@ $('start').onclick = () => {
         tx.objectStore('config').put(batch,'batch');
       });
       display();
-      if (blob && $('zara-auto').checked && !stopRequested) await deliverRow(row, i, slotIndex++);
+      if (blob && $('zara-auto').checked && !stopRequested) {
+        try { await deliverRow(row, i, run, slotIndex++); }
+        catch (err) {
+          $('zara-auto').checked = false;
+          $('delivery-status').textContent = 'Pengiriman dijeda, render berlanjut: ' + err.message;
+        }
+      }
     }
     await updateStorageInfo();
   }).finally(() => ctx.close());
 };
-await write(['config'], tx => tx.objectStore('config').delete('voice'));
+$('zara-schedule').checked = false;
+$('zara-schedule').onchange = () => {
+  if ($('zara-schedule').checked && !confirm('Izinkan penjadwalan publikasi ke YouTube untuk pengiriman berikutnya?')) $('zara-schedule').checked = false;
+  display();
+};
 await restore();
 await updateStorageInfo();
