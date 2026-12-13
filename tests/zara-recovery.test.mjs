@@ -208,3 +208,15 @@ test('schedule consent survives failed run and ZIP, but cannot schedule on legac
   el('zara-schedule').checked=false;await el('zara-schedule').onchange();
   assert.equal(store.config.get('batch').publicationConsent,null);
 });
+
+test('channel links use validated connected channel IDs, no login spoofing or uploads',async()=>{
+ config.connected=true;config.used=0;config.channel='UCnouNQf2q1xneGj70ensy-Q';config.http=0;
+ calls.length=0;
+ await refreshChannelsStatus();
+ const links=el('zara-channel-links').children[0].children.filter(x=>typeof x==='object');
+ assert.deepEqual(links.map(a=>a.href),['https://www.youtube.com/channel/'+config.channel,'https://studio.youtube.com/channel/'+config.channel]);
+ assert.ok(links.every(a=>a.target==='_blank'&&a.rel==='noopener noreferrer'));assert.deepEqual(calls,[]);
+ config.channel='https://wrong.invalid';await refreshChannelsStatus();assert.equal(el('zara-channel-links').children.length,0);
+ config.channel='UCnouNQf2q1xneGj70ensy-Q';config.connected=false;await refreshChannelsStatus();assert.equal(el('zara-channel-links').children.length,0);
+ config.connected=true;await refreshChannelsStatus();config.http=429;await refreshChannelsStatus();assert.equal(el('zara-channel-links').children.length,0);
+});
