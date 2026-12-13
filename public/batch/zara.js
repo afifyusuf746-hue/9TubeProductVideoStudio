@@ -36,11 +36,12 @@ export const CHANNELS = {
 
 const pending = new Map();
 let popup, connected = false, grantUntil = 0;
-const validGrant = () => connected && Number.isFinite(grantUntil) && Date.now() < grantUntil;
 let channelStates = {};
-let revision = 0;
+let statusInFlight;
+const GRANT_MS = 2 * 60 * 60 * 1000;
+const TICKET_TIMEOUT_MS = 90000;
 const by = id => document.getElementById(id);
-export function isConnected() { return !!(validGrant() && popup && !popup.closed); }
+export function isConnected() { return !!(connected && Date.now() < grantUntil && popup && !popup.closed); }
 export function selectedChannelMode() { return by('zara-channel')?.value || 'auto'; }
 
 export const needsSession = 'Klik Hubungkan NEXORA dan izinkan sesi terlebih dahulu.';
@@ -64,34 +65,54 @@ export function resolveTargetChannel(row, mode = selectedChannelMode()) {
     available: Math.max(0, state.dailyLimit - state.todayUploaded)};
 }
 
-export async function refreshChannelsStatus() {
+// Share overlapping, read-only checks. Never use a stale quota after failure.
+export function refreshChannelsStatus() {
+  if (statusInFlight) return statusInFlight;
   const info = by('zara-channels-info');
-  const current = ++revision;
-  try {
-    const res = await fetch(channelsEndpoint, {cache:'no-store', signal:AbortSignal.timeout(10000)});
-    if (!res.ok) throw Error();
-    const data = await res.json();
-    if (!data.channels || !Object.keys(data.channels).length) throw Error();
-    if (current !== revision) return false;
-    channelStates = data.channels;
-    if (info) info.textContent = Object.values(CHANNELS).map(ch => {
-      const st = channelStates[ch.key];
-      if (!st) return ch.label + ': belum diketahui';
-      if (!st.connected) return ch.label + ': belum terhubung';
-      const quota = [st.todayUploaded,st.dailyLimit].every(Number.isSafeInteger)
-        ? st.todayUploaded + '/' + st.dailyLimit + ' terpakai' +
-          (st.todayUploaded >= st.dailyLimit ? ' — batas tercapai menurut TubeBot' : '')
-        : 'kuota tidak diketahui';
-      return ch.label + ': terhubung · ' + quota;
-    }).join('\n');
-    return true;
-  } catch {
-    if (current === revision) {
+  channelStates = {};
+  statusInFlight = (async () => {
+    try {
+      let data;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        let res;
+        try {
+          res = await fetch(channelsEndpoint, {cache:'no-store', signal:AbortSignal.timeout(12000)});
+        } catch (err) {
+          if (attempt === 2) throw err;
+        }
+        if (res?.ok) {
+          data = await res.json();
+          break;
+        }
+        // Retry transport failures and transient server errors only. Respect
+        // 429, auth, other client errors and Retry-After without evasion.
+        if (res && (res.headers.get('Retry-After') ||
+            ![408,500,502,503,504].includes(res.status))) throw Error('Status HTTP '+res.status);
+        if (attempt === 2) throw Error('Status TubeBot tidak tersedia');
+        if (info) info.textContent = 'Koneksi TubeBot terganggu. Mencoba kembali pemeriksaan status…';
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+      if (!data?.channels || typeof data.channels !== 'object' ||
+          Array.isArray(data.channels) || !Object.keys(data.channels).length) throw Error('Status kosong');
+      channelStates = data.channels;
+      if (info) info.textContent = Object.values(CHANNELS).map(ch => {
+        const st = channelStates[ch.key];
+        if (!st) return ch.label + ': belum diketahui';
+        if (st.connected !== true) return ch.label + ': belum terhubung';
+        const quota = [st.todayUploaded,st.dailyLimit].every(n => Number.isSafeInteger(n) && n >= 0)
+          ? st.todayUploaded + '/' + st.dailyLimit + ' terpakai' +
+            (st.todayUploaded >= st.dailyLimit ? ' — batas tercapai menurut TubeBot' : '')
+          : 'kuota tidak diketahui';
+        return ch.label + ': terhubung · ' + quota;
+      }).join('\n');
+      return true;
+    } catch {
       channelStates = {};
       if (info) info.textContent = 'Status TubeBot tidak tersedia. Pengiriman ditahan.';
+      return false;
     }
-    return false;
-  }
+  })().finally(() => { statusInFlight = undefined; });
+  return statusInFlight;
 }
 
 function showConnection() {
@@ -123,7 +144,7 @@ export function setupZara(onChange = () => {}) {
   const btn = by('zara-refresh-channels');
   if (btn) btn.onclick = () => refreshChannelsStatus();
   function checkPopup() {
-    if (connected && !isConnected()) { disconnect('Izin sesi berakhir. Hubungkan NEXORA kembali.'); return; }
+    if (connected && !isConnected()) { disconnect('Izin sesi berakhir atau tab NEXORA ditutup. Hubungkan NEXORA kembali.'); return; }
     if (isConnected()) popup.postMessage({type:'zara-ping'}, office);
   }
   window.addEventListener('focus', checkPopup);
@@ -132,10 +153,16 @@ export function setupZara(onChange = () => {}) {
     if (!popup || popup.closed || e.origin !== office || e.source !== popup) return;
     if (e.data?.type === 'zara-disconnected') { disconnect(); return; }
     if (e.data?.type === 'zara-connected') {
-      if (!Number.isFinite(e.data.expiresAt) || e.data.expiresAt <= Date.now()) { disconnect(); return; }
+      // Only an explicitly approved, bounded grant from the expected popup.
+      const until = e.data.expiresAt;
+      if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + GRANT_MS) {
+        disconnect('Izin sesi tidak valid atau versi NEXORA belum diperbarui. Hubungkan kembali.');
+        return;
+      }
       const wasConnected = isConnected();
+      if (wasConnected && until > grantUntil) return; // never extend silently
       connected = true;
-      grantUntil = e.data.expiresAt;
+      grantUntil = until;
       showConnection();
       if (!wasConnected) { onChange(); refreshChannelsStatus(); }
       return;
@@ -144,6 +171,11 @@ export function setupZara(onChange = () => {}) {
     const waiter = pending.get(e.data.id);
     if (!waiter) return;
     pending.delete(e.data.id);
+    if (!isConnected()) { waiter.reject(Error(needsSession)); disconnect(); return; }
+    if (e.data.errorCode === 'TEMPORARY') {
+      waiter.reject(Error('NEXORA belum dapat merespons. Izin sesi belum dicabut; coba kirim video ini lagi.'));
+      return;
+    }
     const ticket = e.data.data?.ticket;
     if (e.data.error || typeof ticket !== 'string' || !ticket.trim()) {
       const reason = 'Izin pengiriman tidak diterima. Periksa sesi CEO di NEXORA.';
@@ -175,9 +207,16 @@ function authorize(metadata) {
   if (!isConnected()) throw Error(needsSession);
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { disconnect('Izin habis waktu. Hubungkan NEXORA kembali, lalu izinkan sesi.'); }, 30000);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      if (!isConnected()) { disconnect(); reject(Error(needsSession)); return; }
+      // A suspended mobile tab or slow RPC is not an expired grant.
+      // No upload has started. Ignore a late reply; require explicit retry.
+      reject(Error('Respons izin NEXORA terlambat. Buka tab NEXORA, kembali ke 9Tube, lalu coba lagi tanpa menghubungkan ulang.'));
+    }, Math.min(TICKET_TIMEOUT_MS, Math.max(0, grantUntil - Date.now())));
     pending.set(id, { resolve: v => { clearTimeout(timer); resolve(v); }, reject: e => { clearTimeout(timer); reject(e); } });
-    popup.postMessage({ type: 'zara-authorize', id, metadata }, office);
+    try { popup.postMessage({ type: 'zara-authorize', id, metadata }, office); }
+    catch (err) { pending.delete(id); clearTimeout(timer); disconnect(); reject(Error(needsSession)); }
   });
 }
 
@@ -211,8 +250,7 @@ export async function deliver(row, blob, progress, options = {}) {
   if (!isConnected()) { disconnect(); throw Error(needsSession); }
   if (!await refreshChannelsStatus()) throw Error('Tidak dapat memeriksa kuota. Tekan Cek Status Channel.');
   const target = resolveTargetChannel(row, options.mode);
-  // Older TubeBot builds calculate slots per request and may double-book. Never
-  // silently upload private when the operator requested an actual schedule.
+  // Do not schedule on a server that cannot guarantee persistent slots.
   if (options.schedulePublish && !target.durableScheduling)
     throw Error('Penjadwalan ditahan: TubeBot belum mengonfirmasi slot permanen. Pilih privat atau tunggu perbaikan server.');
   // Limit each run as well if TubeBot returns a stale counter.
@@ -254,6 +292,7 @@ export async function deliver(row, blob, progress, options = {}) {
   if (!isConnected()) throw Error(needsSession);
   // Persist a conservative checkpoint before the irreversible request.
   await options.beforeSend?.();
+  if (!isConnected()) throw Error(needsSession);
   budget.set(target.channelId, left - 1);
   // A lost reply does not prove YouTube failed. Never blindly resubmit.
   try {
