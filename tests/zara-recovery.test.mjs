@@ -12,12 +12,14 @@ const el=id=>ids[id];
 el('zara-channel').value='auto';
 globalThis.document={getElementById:el,createElement:fake,createTextNode:t=>t,addEventListener(){}};
 const office='https://nexora-ai-holding.vercel.app';
-const calls=[];
+const calls=[];let statusRequests=0,lastTicket;
 const config={used:20,limit:20,connected:true,ticket:true,mode:'ok',channel:'UCnouNQf2q1xneGj70ensy-Q'};
 const emit=(data,origin=office,source=popup)=>pending.message({data,origin,source});
 const popup={closed:false,postMessage(m,origin){
   assert.equal(origin,office);if(m.type==='zara-ping')return;assert.equal(m.type,'zara-authorize');
-  calls.push('ticket');queueMicrotask(()=>emit({type:'zara-ticket',id:m.id,data:config.ticket?{ticket:'fixture'}:null}));
+  calls.push('ticket');lastTicket=m.id;if(config.ticket==='slow')return;
+  if(config.ticket==='temporary'){queueMicrotask(()=>emit({type:'zara-ticket',id:m.id,error:'Izin gagal',errorCode:'TEMPORARY'}));return;}
+  queueMicrotask(()=>emit({type:'zara-ticket',id:m.id,data:config.ticket?{ticket:'fixture'}:null}));
 }};
 globalThis.window={open:()=>popup,addEventListener(k,fn){pending[k]=fn}};
 globalThis.confirm=()=>true;
@@ -39,6 +41,9 @@ globalThis.indexedDB={open:()=>req(db)};
 const json=(data,status=200)=>Response.json(data,{status});
 globalThis.fetch=async(url,opts)=>{
   if(url.endsWith('/channels')){
+    statusRequests++;
+    if(config.failures>0){config.failures--;return json({},503);}
+    if(config.http)return json({},config.http);
     if(config.used==='down')return json({},503);
     return json({channels:{nexora_finds_usa:{connected:config.connected,youtubeChannelId:config.channel,
       todayUploaded:config.used,dailyLimit:config.limit}}});
@@ -60,7 +65,7 @@ globalThis.fetch=async(url,opts)=>{
   return json({state:'verified',videoId:'testVideo02'});
 };
 await import('../public/batch/queue.js');
-const {isConnected,canSend}=await import('../public/batch/zara.js');
+const {isConnected,canSend,refreshChannelsStatus,resolveTargetChannel}=await import('../public/batch/zara.js');
 const tick=()=>new Promise(r=>setImmediate(r));
 const run=async(expected,actions=[])=>{
   calls.length=0;
@@ -145,6 +150,49 @@ test('missing asset fails QC before any ticket',async()=>{
   try {await run(/MP4 tidak ditemukan/)} finally {store.videos.set(3,original)}
 });
 
+test('concurrent channel checks share one request and recover transient 503',async()=>{
+  await connect();await refreshChannelsStatus();
+  config.used=0;config.failures=1;const before=statusRequests;
+  const a=refreshChannelsStatus(), b=refreshChannelsStatus();
+  assert.equal(a,b);assert.equal(await a,true);assert.equal(await b,true);
+  assert.equal(statusRequests-before,2);
+  assert.equal(resolveTargetChannel({}).available,20);
+});
+test('429 or auth refusal never retries or uses stale quota',async()=>{
+  for(const status of [429,401,403]){
+    config.http=status;const before=statusRequests;
+    assert.equal(await refreshChannelsStatus(),false);
+    assert.equal(statusRequests-before,1);
+    assert.throws(()=>resolveTargetChannel({}),/belum tersedia/);
+  }
+  config.http=0;assert.equal(await refreshChannelsStatus(),true);
+});
+test('ticket timeout preserves live grant; no transfer or blind retry',async()=>{
+  await connect();config.ticket='slow';config.used=0;
+  const oldTimer=globalThis.setTimeout;
+  let delay;
+  try{
+    globalThis.setTimeout=(fn,ms,...args)=>{
+      if(ms>=89000&&ms<=90000){delay=ms;queueMicrotask(fn);return 0;}
+      return oldTimer(fn,ms,...args);
+    };
+    await run(/Respons izin NEXORA terlambat/,['ticket']);
+    assert.ok(delay>=89000);assert.ok(isConnected());
+    emit({type:'zara-ticket',id:lastTicket,data:{ticket:'late'}});
+    assert.ok(isConnected());assert.equal(store.videos.size,59);
+  }finally{globalThis.setTimeout=oldTimer;config.ticket=true;}
+});
+test('temporary ticket error does not disconnect or send',async()=>{
+  await connect();config.ticket='temporary';config.used=0;
+  await run(/belum dapat merespons/,['ticket']);assert.ok(isConnected());
+  config.ticket=true;
+});
+test('expired or missing grant never authorizes',async()=>{
+  for(const expiresAt of [undefined,Date.now()-1,Date.now()+7300000]){
+    el('zara-connect').click();emit({type:'zara-connected',expiresAt});
+    assert.equal(isConnected(),false);await run(/Hubungkan NEXORA/);
+  }
+});
 test('schedule consent survives failed run and ZIP, but cannot schedule on legacy server',async()=>{
   await connect(); config.ticket=true;config.used=0;
   el('zara-schedule').checked=true;
@@ -159,9 +207,4 @@ test('schedule consent survives failed run and ZIP, but cannot schedule on legac
   assert.equal(el('zara-schedule').checked,true);
   el('zara-schedule').checked=false;await el('zara-schedule').onchange();
   assert.equal(store.config.get('batch').publicationConsent,null);
-});
-test('expired grant cannot authorize another upload',async()=>{
-  el('zara-connect').click();
-  emit({type:'zara-connected',expiresAt:Date.now()-1000});
-  await run(/Hubungkan NEXORA/);
 });
