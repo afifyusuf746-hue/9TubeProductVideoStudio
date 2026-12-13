@@ -65,11 +65,28 @@ export function resolveTargetChannel(row, mode = selectedChannelMode()) {
     available: Math.max(0, state.dailyLimit - state.todayUploaded)};
 }
 
+function showChannelLinks(){
+  const container=by('zara-channel-links');
+  if(!container)return;
+  container.replaceChildren();
+  for(const ch of Object.values(CHANNELS)){
+    const st=channelStates[ch.key],id=st?.youtubeChannelId;
+    if(st?.connected!==true||typeof id!=='string'||!/^UC[A-Za-z0-9_-]{22}$/.test(id)||(ch.channelId&&ch.channelId!==id))continue;
+    const row=document.createElement('p');
+    for(const [label,url] of [['YouTube','https://www.youtube.com/channel/'],['YouTube Studio','https://studio.youtube.com/channel/']]){
+      const a=document.createElement('a');a.href=url+id;a.target='_blank';a.rel='noopener noreferrer';
+      a.textContent=label+' — '+ch.label;
+      row.append(a,document.createTextNode(' · '));
+    }
+    container.append(row);
+  }
+}
 // Share overlapping, read-only checks. Never use a stale quota after failure.
 export function refreshChannelsStatus() {
   if (statusInFlight) return statusInFlight;
   const info = by('zara-channels-info');
   channelStates = {};
+  showChannelLinks();
   statusInFlight = (async () => {
     try {
       let data;
@@ -95,6 +112,7 @@ export function refreshChannelsStatus() {
       if (!data?.channels || typeof data.channels !== 'object' ||
           Array.isArray(data.channels) || !Object.keys(data.channels).length) throw Error('Status kosong');
       channelStates = data.channels;
+      showChannelLinks();
       if (info) info.textContent = Object.values(CHANNELS).map(ch => {
         const st = channelStates[ch.key];
         if (!st) return ch.label + ': belum diketahui';
@@ -108,6 +126,7 @@ export function refreshChannelsStatus() {
       return true;
     } catch {
       channelStates = {};
+      showChannelLinks();
       if (info) info.textContent = 'Status TubeBot tidak tersedia. Pengiriman ditahan.';
       return false;
     }
@@ -138,7 +157,7 @@ export function setupZara(onChange = () => {}) {
     disconnect();
     popup = window.open(office + '/zara.html', 'nexora-zara', 'width=690,height=740');
     by('zara-status').textContent = popup
-      ? 'Klik “Izinkan 9Tube pada sesi ini” di jendela NEXORA.'
+      ? 'Memeriksa izin tersimpan. Jika diminta, pilih “Izinkan 9Tube pada sesi ini”.'
       : 'Izinkan pop-up dari 9Tube untuk menghubungkan NEXORA.';
   };
   const btn = by('zara-refresh-channels');
@@ -151,6 +170,7 @@ export function setupZara(onChange = () => {}) {
   document.addEventListener('visibilitychange', checkPopup);
   window.addEventListener('message', e => {
     if (!popup || popup.closed || e.origin !== office || e.source !== popup) return;
+    if (e.data?.type === 'zara-ready') { popup.postMessage({type:'zara-ping'}, office); return; }
     if (e.data?.type === 'zara-disconnected') { disconnect(); return; }
     if (e.data?.type === 'zara-connected') {
       // Only an explicitly approved, bounded grant from the expected popup.
