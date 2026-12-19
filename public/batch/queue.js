@@ -1,4 +1,4 @@
-import {setupZara, deliver, canSend, isConnected, needsSession, selectedChannelMode} from './zara.js';
+import {setupZara, deliver, canSend, isConnected, needsSession, selectedChannelMode, applyNarrationTarget} from './zara.js';
 import { mp4Type, renderProduct } from './render.js';
 import { createZipBlob } from './zip.js';
 import { descriptionPanel, productFilename, productDescription } from './description.js';
@@ -208,18 +208,9 @@ async function postJson(path, body, timeout) {
 }
 async function narrationForRow(row, context) {
   if (!row.title) throw Error('Nama produk kosong.');
-  const mode = selectedChannelMode();
-  if (mode !== 'auto' && CHANNELS[mode]) {
-    const ch = CHANNELS[mode];
-    row.channelKey = ch.key;
-    row.channelName = ch.label;
-    row.country = ch.country;
-    row.localeCode = ch.localeCode;
-    row.narrationLang = ch.narrationLang;
-    row.voiceId = ch.voiceId;
-  }
-  const lang = row.narrationLang === 'pt-BR' ? 'pt-BR' : 'en-US';
-  const voiceId = row.voiceId || (lang === 'pt-BR' ? 'pt-BR-FranciscaNeural' : 'en-US-AriaNeural');
+  const ch = applyNarrationTarget(row, selectedChannelMode());
+  const lang = ch.narrationLang;
+  const voiceId = ch.voiceId;
   if (!row.script) {
     row.stage = lang === 'pt-BR' ? 'Menulis narasi Português Brasil & SEO…' : 'Menulis narasi US English & SEO…';
     display();
@@ -240,6 +231,7 @@ async function narrationForRow(row, context) {
     }
     if (!result.script) throw Error('Naskah AI kosong.');
     row.script = result.script;
+    row.scriptMarket = ch.key;
     if (result.seoTitle) row.seoTitle = result.seoTitle;
     if (result.seoDescription) row.seoDescription = result.seoDescription;
     if (result.seoTags) row.seoTags = result.seoTags;
@@ -353,7 +345,7 @@ $('start').onclick = () => {
         const sound = await narrationForRow(row,ctx);
         row.stage = 'Merender video…'; display();
         blob = await renderProduct(row,ctx,sound,mime);
-        row.status = 'done'; delete row.error; delete row.hasPrevious;
+        row.status = 'done'; row.renderedMarket = row.channelKey; delete row.error; delete row.hasPrevious;
       }
       catch (err) { row.status = 'failed'; row.error = err.message; }
       await write(['config','videos'], tx => {

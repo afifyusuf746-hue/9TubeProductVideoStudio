@@ -48,13 +48,35 @@ export const needsSession = 'Klik Hubungkan NEXORA dan izinkan sesi terlebih dah
 export const canSend = row => row?.status === 'done' && !row.zara?.videoId &&
   (!row.zara || ['ready','retry'].includes(row.zara.state));
 
-export function resolveTargetChannel(row, mode = selectedChannelMode()) {
-  const key = mode === 'auto' ? (row.channelKey || 'nexora_finds_usa') : mode;
+// Resolve supported render markets explicitly; never silently default an unknown market to USA.
+export function applyNarrationTarget(row, mode) {
+  if (['conflicting','unsupported'].includes(row.detectionSource)) {
+    throw Error('Negara/mata uang di Excel tidak konsisten atau belum didukung. Perbaiki data produk sebelum render.');
+  }
+  const key = mode === 'auto' ? row.channelKey : mode;
   const ch = CHANNELS[key];
-  if (!ch?.key) throw Error('Pilih channel tujuan yang sesuai dengan video.');
+  if (!ch?.key || !['US', 'BR'].includes(ch.country)) {
+    throw Error('Pilih pasar USA atau Brasil yang valid. Narasi Indonesia belum tersedia di batch.');
+  }
+  if (row.country && row.country !== 'UNKNOWN' && row.country !== ch.country) {
+    throw Error('Pasar produk berbeda dari channel pilihan. Periksa negara, harga, dan link pada Excel; jangan ubah tujuan video.');
+  }
+  // Cached scripts/SEO created without a market marker cannot safely be reused across languages.
+  if (row.scriptMarket !== ch.key || row.narrationLang !== ch.narrationLang) {
+    for (const field of ['script','seoTitle','seoDescription','seoTags','scriptMarket']) delete row[field];
+  }
+  Object.assign(row, {channelKey:ch.key, channelName:ch.label, country:ch.country,
+    localeCode:ch.localeCode, narrationLang:ch.narrationLang, voiceId:ch.voiceId});
+  return ch;
+}
+
+export function resolveTargetChannel(row, mode = selectedChannelMode()) {
+  const key = mode === 'auto' ? row.channelKey : mode;
+  const ch = CHANNELS[key];
+  if (!ch?.key || !['US', 'BR'].includes(ch.country)) throw Error('Pilih channel USA atau Brasil yang sesuai dengan video. Narasi Indonesia belum tersedia di batch.');
   const state = channelStates[key];
   if (!state) throw Error('Status channel belum tersedia. Tekan Cek Status Channel.');
-  if (state.connected !== true || !state.youtubeChannelId)
+  if (state.connected !== true || typeof state.youtubeChannelId !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(state.youtubeChannelId))
     throw Error(ch.label + ' belum terhubung. Periksa OAuth di TubeBot.');
   if (ch.channelId && state.youtubeChannelId !== ch.channelId)
     throw Error('ID channel berbeda dari tujuan. Periksa profil TubeBot.');
@@ -215,11 +237,18 @@ export function runClientQC(row, blob, target) {
   const desc = productDescription(row);
   if (!/commission|affiliate|afiliado|comiss/i.test(desc)) issues.push('Pengungkapan afiliasi belum ada');
   if (row.link) {
-    try { new URL(row.link); } catch { issues.push('Link afiliasi tidak valid'); }
+    try {
+      const url = new URL(row.link);
+      if (!['https:', 'http:'].includes(url.protocol)) throw Error('unsupported URL');
+      if (!desc.includes(row.link)) issues.push('Deskripsi tidak memuat link afiliasi asli');
+    } catch { issues.push('Link afiliasi tidak valid'); }
   }
-  if (target.country === 'BR' && row.narrationLang && row.narrationLang !== 'pt-BR') {
-    issues.push('Narasi harus pt-BR untuk Nexora Ofertas Brasil');
+  if (!['US','BR'].includes(target.country) || row.country !== target.country ||
+      row.channelKey !== target.key || row.narrationLang !== target.narrationLang ||
+      row.localeCode !== target.localeCode) {
+    issues.push('Pasar, channel, atau bahasa video tidak sesuai; periksa video dan Excel sebelum mengirim');
   }
+  if (row.renderedMarket && row.renderedMarket !== target.key) issues.push('Video dirender untuk pasar berbeda');
   return issues;
 }
 
@@ -290,22 +319,35 @@ export async function deliver(row, blob, progress, options = {}) {
     p_title: title,
     p_description: productDescription(row)
   });
+  const hasResult = value => value.videoId || ['verified','review','uploading'].includes(value.state);
+  const confirmResultChannel = result => {
+    if ((result.state === 'verified' || result.videoId) && result.channelId !== target.channelId) {
+      return {state:'review', note:'TubeBot belum membuktikan ID channel hasil unggahan. Periksa riwayat sebelum mencoba lagi.'};
+    }
+    return result;
+  };
   const prepare = async () => {
     const result = await call(ticket, 'prepare', target, options);
+    if (hasResult(result)) return confirmResultChannel(result);
     if (result.channelId && result.channelId !== target.channelId) throw Error('Tujuan TubeBot tidak sesuai.');
     return result;
   };
-  const hasResult = value => value.videoId || ['verified','review','uploading'].includes(value.state);
   let job = await prepare();
   if (hasResult(job)) return job;
-  if (!job.uploadUrl && !job.staged) throw Error('TubeBot belum mengonfirmasi penyimpanan MP4.');
-  if (job.uploadUrl) {
+  if (!job.uploadUrl && job.staged !== true) throw Error('TubeBot belum mengonfirmasi penyimpanan MP4.');
+  if (job.uploadUrl && job.staged !== true) {
     progress(`Vira menyimpan MP4 privat ke Supabase Storage untuk ${target.label}…`);
-    const res = await fetch(job.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: blob, signal: AbortSignal.timeout(150000) });
-    if (!res.ok) {
+    let res;
+    try {
+      res = await fetch(job.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: blob, signal: AbortSignal.timeout(150000) });
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      // Check storage after a lost mobile reply, without repeating the PUT.
+    }
+    if (!res?.ok) {
       job = await prepare();
       if (hasResult(job)) return job;
-      if (!job.staged) throw Error('MP4 belum tersimpan. Coba kirim ulang.');
+      if (job.staged !== true) throw Error('MP4 belum tersimpan. Coba kirim ulang.');
     }
   }
   progress(`Zara QC & mengunggah ke ${target.label} (${target.channelId || 'OAuth'})…`);
@@ -318,7 +360,7 @@ export async function deliver(row, blob, progress, options = {}) {
   try {
     const result = await call(ticket, 'send', target, options);
     if (result.channelId && result.channelId !== target.channelId) throw Error('Channel berbeda. Periksa riwayat.');
-    return result;
+    return confirmResultChannel(result);
   } catch (err) {
     return {state:'review', note:err.message + ' Periksa riwayat Zara dan YouTube Studio sebelum mencoba lagi.'};
   }
