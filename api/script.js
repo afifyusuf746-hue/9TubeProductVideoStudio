@@ -22,6 +22,9 @@ async function handleBatchScript(body) {
   const title = String(body?.title || '').trim();
   const price = String(body?.price || '').trim();
   const link = String(body?.link || '').trim();
+  if (body?.narrationLang && !['en-US','pt-BR'].includes(body.narrationLang)) {
+    return Response.json({ ok:false, code:'UNSUPPORTED_LANGUAGE', error:'Bahasa batch belum didukung. Pilih Inggris USA atau Portugis Brasil.' }, { status:400 });
+  }
   const narrationLang = body?.narrationLang === 'pt-BR' ? 'pt-BR' : 'en-US';
   const isPt = narrationLang === 'pt-BR';
 
