@@ -319,12 +319,19 @@ export async function deliver(row, blob, progress, options = {}) {
     p_title: title,
     p_description: productDescription(row)
   });
+  const hasResult = value => value.videoId || ['verified','review','uploading'].includes(value.state);
+  const confirmResultChannel = result => {
+    if ((result.state === 'verified' || result.videoId) && result.channelId !== target.channelId) {
+      return {state:'review', note:'TubeBot belum membuktikan ID channel hasil unggahan. Periksa riwayat sebelum mencoba lagi.'};
+    }
+    return result;
+  };
   const prepare = async () => {
     const result = await call(ticket, 'prepare', target, options);
+    if (hasResult(result)) return confirmResultChannel(result);
     if (result.channelId && result.channelId !== target.channelId) throw Error('Tujuan TubeBot tidak sesuai.');
     return result;
   };
-  const hasResult = value => value.videoId || ['verified','review','uploading'].includes(value.state);
   let job = await prepare();
   if (hasResult(job)) return job;
   if (!job.uploadUrl && !job.staged) throw Error('TubeBot belum mengonfirmasi penyimpanan MP4.');
@@ -347,7 +354,7 @@ export async function deliver(row, blob, progress, options = {}) {
   try {
     const result = await call(ticket, 'send', target, options);
     if (result.channelId && result.channelId !== target.channelId) throw Error('Channel berbeda. Periksa riwayat.');
-    return result;
+    return confirmResultChannel(result);
   } catch (err) {
     return {state:'review', note:err.message + ' Periksa riwayat Zara dan YouTube Studio sebelum mencoba lagi.'};
   }
