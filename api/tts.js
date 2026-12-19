@@ -42,7 +42,8 @@ export async function POST(request) {
     }
 
     if (voiceId.startsWith('gemini:')) {
-      const geminiVoiceObj = GEMINI_FEMALE_VOICES.find((v) => v.id === voiceId) || GEMINI_FEMALE_VOICES[0];
+      const geminiVoiceObj = GEMINI_FEMALE_VOICES.find((v) => v.id === voiceId);
+      if (!geminiVoiceObj) return Response.json({ ok:false, code:'INVALID_VOICE', error:'Pilihan suara Gemini tidak didukung.' }, { status:400 });
       const apiKey = getServerGeminiKey();
       if (!apiKey) {
         metric('tts.synthesize', 1, { provider: 'gemini-tts', outcome: 'not_configured' });
@@ -76,7 +77,8 @@ export async function POST(request) {
       });
     }
 
-    const edgeVoiceObj = EDGE_FEMALE_VOICES.find((v) => v.id === voiceId) || EDGE_FEMALE_VOICES[0];
+    const edgeVoiceObj = EDGE_FEMALE_VOICES.find((v) => v.id === voiceId);
+    if (!edgeVoiceObj) return Response.json({ ok:false, code:'INVALID_VOICE', error:'Pilihan suara TTS tidak didukung.' }, { status:400 });
     const result = await synthesizeEdgeNeural({
       text,
       voiceName: edgeVoiceObj.id,
