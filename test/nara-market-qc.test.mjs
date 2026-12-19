@@ -9,6 +9,7 @@ test('auto resolves US explicitly',()=>{const r=row();assert.equal(applyNarratio
 test('auto resolves Brazil explicitly',()=>{const r=row(BR.key);assert.equal(applyNarrationTarget(r,'auto').narrationLang,'pt-BR')});
 test('unknown auto does not default to USA',()=>assert.throws(()=>applyNarrationTarget({country:'UNKNOWN',channelKey:''},'auto')));
 test('unknown manual Brazil clears legacy English cache',()=>{const r={country:'UNKNOWN',narrationLang:'en-US',script:'old English',seoTitle:'old title',seoDescription:'old description',seoTags:'old tags'};applyNarrationTarget(r,BR.key);assert.equal(r.country,'BR');assert.equal(r.voiceId,BR.voiceId);for(const k of ['script','seoTitle','seoDescription','seoTags'])assert.equal(r[k],undefined)});
+test('manual cannot override conflicting or unsupported market evidence',()=>{for(const detectionSource of ['conflicting','unsupported'])assert.throws(()=>applyNarrationTarget({country:'UNKNOWN',detectionSource},BR.key),/Excel/)});
 test('cross-market manual change is rejected without mutating row',()=>{const r=row();const before={...r};assert.throws(()=>applyNarrationTarget(r,BR.key));assert.deepEqual(r,before)});
 test('same-market marked cache is reused',()=>{const r={...row(),script:'cached',scriptMarket:US.key};applyNarrationTarget(r,US.key);assert.equal(r.script,'cached')});
 test('legacy unmarked cache is invalidated',()=>{const r={...row(),script:'legacy'};applyNarrationTarget(r,US.key);assert.equal(r.script,undefined)});
