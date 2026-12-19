@@ -90,18 +90,28 @@ export async function GET(request) {
       );
     }
 
-    await assertPublicHostname(parsedUrl.hostname);
-
-    const upstream = await fetch(parsedUrl.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      headers: {
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36'
-      },
-      signal: AbortSignal.timeout(12000)
-    });
+    // Never follow an unchecked redirect: validate every destination and bound the hop count.
+    let upstream;
+    for (let hop = 0; hop <= 4; hop++) {
+      if (!['http:', 'https:'].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
+        throw new Error('Tujuan pengalihan gambar tidak valid.');
+      }
+      await assertPublicHostname(parsedUrl.hostname);
+      upstream = await fetch(parsedUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36'
+        },
+        signal: AbortSignal.timeout(12000)
+      });
+      if (![301,302,303,307,308].includes(upstream.status)) break;
+      const location = upstream.headers.get('location');
+      if (hop === 4 || !location) throw new Error('Pengalihan URL gambar terlalu banyak atau tidak valid.');
+      await upstream.body?.cancel();
+      parsedUrl = new URL(location, parsedUrl);
+    }
 
     if (!upstream.ok) {
       metric('image_proxy.fetch', 1, { outcome: 'http_error', status: String(upstream.status) });
