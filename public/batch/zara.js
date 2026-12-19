@@ -48,13 +48,32 @@ export const needsSession = 'Klik Hubungkan NEXORA dan izinkan sesi terlebih dah
 export const canSend = row => row?.status === 'done' && !row.zara?.videoId &&
   (!row.zara || ['ready','retry'].includes(row.zara.state));
 
-export function resolveTargetChannel(row, mode = selectedChannelMode()) {
-  const key = mode === 'auto' ? (row.channelKey || 'nexora_finds_usa') : mode;
+// Resolve supported render markets explicitly; never silently default an unknown market to USA.
+export function applyNarrationTarget(row, mode) {
+  const key = mode === 'auto' ? row.channelKey : mode;
   const ch = CHANNELS[key];
-  if (!ch?.key) throw Error('Pilih channel tujuan yang sesuai dengan video.');
+  if (!ch?.key || !['US', 'BR'].includes(ch.country)) {
+    throw Error('Pilih pasar USA atau Brasil yang valid. Narasi Indonesia belum tersedia di batch.');
+  }
+  if (row.country && row.country !== 'UNKNOWN' && row.country !== ch.country) {
+    throw Error('Pasar produk berbeda dari channel pilihan. Periksa negara, harga, dan link pada Excel; jangan ubah tujuan video.');
+  }
+  // Cached scripts/SEO created without a market marker cannot safely be reused across languages.
+  if (row.scriptMarket !== ch.key || row.narrationLang !== ch.narrationLang) {
+    for (const field of ['script','seoTitle','seoDescription','seoTags','scriptMarket']) delete row[field];
+  }
+  Object.assign(row, {channelKey:ch.key, channelName:ch.label, country:ch.country,
+    localeCode:ch.localeCode, narrationLang:ch.narrationLang, voiceId:ch.voiceId});
+  return ch;
+}
+
+export function resolveTargetChannel(row, mode = selectedChannelMode()) {
+  const key = mode === 'auto' ? row.channelKey : mode;
+  const ch = CHANNELS[key];
+  if (!ch?.key || !['US', 'BR'].includes(ch.country)) throw Error('Pilih channel USA atau Brasil yang sesuai dengan video. Narasi Indonesia belum tersedia di batch.');
   const state = channelStates[key];
   if (!state) throw Error('Status channel belum tersedia. Tekan Cek Status Channel.');
-  if (state.connected !== true || !state.youtubeChannelId)
+  if (state.connected !== true || typeof state.youtubeChannelId !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(state.youtubeChannelId))
     throw Error(ch.label + ' belum terhubung. Periksa OAuth di TubeBot.');
   if (ch.channelId && state.youtubeChannelId !== ch.channelId)
     throw Error('ID channel berbeda dari tujuan. Periksa profil TubeBot.');
@@ -215,11 +234,18 @@ export function runClientQC(row, blob, target) {
   const desc = productDescription(row);
   if (!/commission|affiliate|afiliado|comiss/i.test(desc)) issues.push('Pengungkapan afiliasi belum ada');
   if (row.link) {
-    try { new URL(row.link); } catch { issues.push('Link afiliasi tidak valid'); }
+    try {
+      const url = new URL(row.link);
+      if (!['https:', 'http:'].includes(url.protocol)) throw Error('unsupported URL');
+      if (!desc.includes(row.link)) issues.push('Deskripsi tidak memuat link afiliasi asli');
+    } catch { issues.push('Link afiliasi tidak valid'); }
   }
-  if (target.country === 'BR' && row.narrationLang && row.narrationLang !== 'pt-BR') {
-    issues.push('Narasi harus pt-BR untuk Nexora Ofertas Brasil');
+  if (!['US','BR'].includes(target.country) || row.country !== target.country ||
+      row.channelKey !== target.key || row.narrationLang !== target.narrationLang ||
+      row.localeCode !== target.localeCode) {
+    issues.push('Pasar, channel, atau bahasa video tidak sesuai; periksa video dan Excel sebelum mengirim');
   }
+  if (row.renderedMarket && row.renderedMarket !== target.key) issues.push('Video dirender untuk pasar berbeda');
   return issues;
 }
 
