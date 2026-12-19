@@ -50,6 +50,9 @@ export const canSend = row => row?.status === 'done' && !row.zara?.videoId &&
 
 // Resolve supported render markets explicitly; never silently default an unknown market to USA.
 export function applyNarrationTarget(row, mode) {
+  if (['conflicting','unsupported'].includes(row.detectionSource)) {
+    throw Error('Negara/mata uang di Excel tidak konsisten atau belum didukung. Perbaiki data produk sebelum render.');
+  }
   const key = mode === 'auto' ? row.channelKey : mode;
   const ch = CHANNELS[key];
   if (!ch?.key || !['US', 'BR'].includes(ch.country)) {
