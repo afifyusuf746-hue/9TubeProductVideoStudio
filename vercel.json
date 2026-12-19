@@ -14,5 +14,10 @@
     "api/product-copy.py": {
       "maxDuration": 120
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "nara/9tube-channel-fix": false
+    }
   }
 }
