@@ -1,4 +1,4 @@
-import {setupZara, deliver, canSend, isConnected, needsSession, selectedChannelMode} from './zara.js';
+import {setupZara, deliver, canSend, isConnected, needsSession, selectedChannelMode, CHANNELS} from './zara.js';
 import { mp4Type, renderProduct } from './render.js';
 import { createZipBlob } from './zip.js';
 import { descriptionPanel, productFilename, productDescription } from './description.js';
