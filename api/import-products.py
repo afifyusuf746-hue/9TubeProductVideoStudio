@@ -3,6 +3,7 @@ import json
 import re
 import zipfile
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import urlparse
 
 import openpyxl
 import xlrd
@@ -38,46 +39,60 @@ def detect_country(row, sheet_name):
         or row.get("channel")
         or ""
     ).strip().casefold()
-    price_raw = (row.get("discount price") or row.get("origin price") or row.get("price") or "").strip()
+    price_raw = (row.get("discount price") or row.get("origin price") or row.get("price") or "").strip().casefold()
     currency_col = (row.get("currency") or "").strip().casefold()
-    link = (row.get("promotion url") or "").strip().casefold()
-    title = (row.get("product desc") or "").strip().casefold()
+    link = (row.get("promotion url") or "").strip()
     sheet = (sheet_name or "").strip().casefold()
 
-    combined = " ".join([explicit, price_raw.casefold(), currency_col, sheet])
+    def unknown(reason="unassigned"):
+        return {
+            "country": "UNKNOWN",
+            "localeCode": "",
+            "narrationLang": "",
+            "voiceId": "",
+            "channelKey": "",
+            "channelName": "",
+            "detectionSource": reason,
+        }
 
-    if any(k in explicit for k in ("br", "brasil", "brazil")) or "nexora ofertas" in explicit:
-        return dict(CHANNEL_PRESETS["BR"], detectionSource="explicit")
-    if any(k in explicit for k in ("us", "usa", "united states", "america")) or "nexora finds" in explicit:
-        return dict(CHANNEL_PRESETS["US"], detectionSource="explicit")
-
-    if (
-        "brl" in combined
-        or "r$" in price_raw.casefold()
-        or ".com.br" in link
-        or "mercadolivre" in link
-        or re.search(r"\b(brasil|brazil|br)\b", sheet)
-        or re.search(r"\b(para|com|sem|oferta|promocao|promoção)\b", title)
-    ):
-        return dict(CHANNEL_PRESETS["BR"], detectionSource="auto_br")
-
-    if (
-        "usd" in combined
-        or ("$" in price_raw and "r$" not in price_raw.casefold())
-        or re.search(r"\b(usa|us|united states)\b", sheet)
-        or ".com/" in link
-    ):
-        return dict(CHANNEL_PRESETS["US"], detectionSource="auto_us")
-
-    return {
-        "country": "UNKNOWN",
-        "localeCode": "US_USD_en",
-        "narrationLang": "en-US",
-        "voiceId": "en-US-AriaNeural",
-        "channelKey": "",
-        "channelName": "",
-        "detectionSource": "unassigned",
+    # Explicit, recognized target names only. Substrings such as "us" in
+    # "Australia" or "br" in "Britain" are not valid country evidence.
+    normalized = re.sub(r"[\s_-]+", " ", explicit).strip()
+    aliases = {
+        "us": "US", "usa": "US", "united states": "US",
+        "united states of america": "US", "nexora finds usa": "US", "us usd en": "US",
+        "br": "BR", "brasil": "BR", "brazil": "BR",
+        "nexora ofertas brasil": "BR", "br brl en": "BR",
     }
+    explicit_market = aliases.get(normalized)
+    if explicit and not explicit_market:
+        return unknown("unsupported")
+
+    # Record only region-specific evidence; generic "$" and ".com" are
+    # insufficient to infer a market. Conflicting evidence requires review.
+    signals = set()
+    if explicit_market:
+        signals.add(explicit_market)
+    if re.search(r"\bbrl\b", price_raw + " " + currency_col) or "r$" in price_raw:
+        signals.add("BR")
+    if re.search(r"\busd\b", price_raw + " " + currency_col) or "us$" in price_raw:
+        signals.add("US")
+    if re.search(r"\b(brasil|brazil|brl|br)\b", sheet.replace("_", " ")):
+        signals.add("BR")
+    if re.search(r"\b(usa|us|usd|united states)\b", sheet.replace("_", " ")):
+        signals.add("US")
+    try:
+        hostname = (urlparse(link).hostname or "").lower()
+        if hostname.endswith(".com.br"):
+            signals.add("BR")
+    except ValueError:
+        pass
+
+    if len(signals) != 1:
+        return unknown("conflicting" if len(signals) > 1 else "unassigned")
+    market = signals.pop()
+    return dict(CHANNEL_PRESETS[market], detectionSource="explicit" if explicit_market else "auto_" + market.lower())
+
 
 def products(data):
     if data.startswith(b"PK"):
