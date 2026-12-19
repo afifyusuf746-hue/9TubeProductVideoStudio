@@ -334,14 +334,20 @@ export async function deliver(row, blob, progress, options = {}) {
   };
   let job = await prepare();
   if (hasResult(job)) return job;
-  if (!job.uploadUrl && !job.staged) throw Error('TubeBot belum mengonfirmasi penyimpanan MP4.');
-  if (job.uploadUrl) {
+  if (!job.uploadUrl && job.staged !== true) throw Error('TubeBot belum mengonfirmasi penyimpanan MP4.');
+  if (job.uploadUrl && job.staged !== true) {
     progress(`Vira menyimpan MP4 privat ke Supabase Storage untuk ${target.label}…`);
-    const res = await fetch(job.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: blob, signal: AbortSignal.timeout(150000) });
-    if (!res.ok) {
+    let res;
+    try {
+      res = await fetch(job.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: blob, signal: AbortSignal.timeout(150000) });
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      // Check storage after a lost mobile reply, without repeating the PUT.
+    }
+    if (!res?.ok) {
       job = await prepare();
       if (hasResult(job)) return job;
-      if (!job.staged) throw Error('MP4 belum tersimpan. Coba kirim ulang.');
+      if (job.staged !== true) throw Error('MP4 belum tersimpan. Coba kirim ulang.');
     }
   }
   progress(`Zara QC & mengunggah ke ${target.label} (${target.channelId || 'OAuth'})…`);
